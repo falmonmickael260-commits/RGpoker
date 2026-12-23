@@ -23,6 +23,8 @@ var haptics=true
 var ambient=0.25
 var selected_guest=""
 var warned=false
+var break_clock
+var break_hint
 var timer_fill
 var show_index=0
 var final_at=0
@@ -229,6 +231,8 @@ func reset():
   ui.remove_child(n)
   n.queue_free()
  network_label=null
+ break_clock=null
+ break_hint=null
  timer_fill=null
  clock_label = null
  action_time = null
@@ -325,7 +329,7 @@ func menu(page="home"):
   btn("Dos   ·   "+BACKS[backs],824,605,396,70,customize.bind(false,url),false,21)
   btn("Enregistrer",570,722,460,68,func(): set_url(url.text),true)
  else:
-  var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Les blindes augmentent toutes les 7 minutes, dès la main suivante.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
+  var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Blindes toutes les 7 min. Pause automatique de 4 min après 30 min de jeu.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
 func choose(j):
@@ -454,6 +458,10 @@ func _process(_delta):
    var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
    if is_instance_valid(chat_entry): draft=chat_entry.text
    if state.has("g")!=msg.has("g"): drawer=""
+   var on_break=bool(msg.get("g",{}).get("breakUntil"))
+   if on_break!=bool(state.get("g",{}).get("breakUntil")):
+    drawer=""
+    fx(4)
    state=msg
    sync_time=now
    if state.has("g"): table_view()
@@ -481,6 +489,14 @@ func _process(_delta):
   var t=g.get("paused",state.now+now-sync_time)
   var wait_ms=g.change-t
   clock_label.text="Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"]
+  if g.get("breakUntil"):
+   var countdown=duration(g.breakUntil-state.now-now+sync_time)
+   clock_label.text="Pause automatique   •   "+countdown
+   if is_instance_valid(break_clock): break_clock.text=countdown
+  elif g.get("breakAt") and not g.has("paused") and g.breakAt-t<=60000:
+   clock_label.text="Pause de 4 min dans "+duration(g.breakAt-t)
+  if is_instance_valid(break_hint) and g.get("breakAt"):
+   break_hint.text="Pause dans "+duration(g.breakAt-t)
   if is_instance_valid(action_time):
    var remains=g.until-t
    action_time.text=duration(remains)
@@ -772,10 +788,12 @@ func move(a,n=0):
 
 func controls(g,total,changed):
  panel(22,753,1155,129)
+ if g.has("paused"):
+  paused_controls(g)
+  return
  if not g.legal:
   var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
   if g.phase=="runout": s=equity_message(g)
-  if g.has("paused"): s="Tournoi en pause"
   if g.result:
    var results=[]
    for r in g.result: results.append(g.ps[r.i].name+" +%d · "%r.amount+r.name)
@@ -922,10 +940,12 @@ func compact_seat(g,p,x,y,mine,reveal,lit):
 func compact_controls(g,total,changed):
  var l=g.legal
  panel(5,530,1190,127)
+ if g.has("paused"):
+  paused_controls(g)
+  return
  if not g.legal:
   var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
   if g.phase=="runout": s=equity_message(g)
-  if g.has("paused"): s="Tournoi en pause"
   if g.ps[state.me].place>1: s="Spectateur   •   "+s
   if g.result:
    s="   /   ".join(g.result.map(func(r):return g.ps[r.i].name+" +%d"%r.amount))
@@ -1099,18 +1119,14 @@ func table_extras(g,total):
   label="Spectateur" if g.ps[state.me].place else "Main couchée"
  elif g.phase=="play":
   label="Préflop"
+ if g.get("breakUntil"): label=""
  if label and not (g.pots.size()>1 and g.ps.any(func(q):return not q.stack and q.total) and small):
   var y=382 if small else 520
   panel(mid-184,y,368,33,Color("061414e9"),Color("496e59"),14)
   txt(label,mid-185,y,370,33,21 if small else 19,MINT)
- if g.phase=="runout" and quality:
+ if g.phase=="runout" and quality and not g.has("paused"):
   var strip=panel(382,211 if small else 351,436,3,GOLD,Color.TRANSPARENT,1)
   strip.create_tween().tween_property(strip,"scale:x",0,maxf(.05,(g.until-state.now)/1000.0))
- if g.has("paused"):
-  panel(361,274 if small else 405,478,99,INK,GOLD)
-  if state.me==state.host:
-   btn("Reprendre le tournoi",378,286 if small else 417,444,75,request_pause,true,25)
-  else: txt("Tournoi en pause",361,274 if small else 405,478,99,27,GOLD,true)
  if drawer in ["stats","history","log"]: tournament_panel(g)
 
 func request_pause():
@@ -1124,7 +1140,9 @@ func tournament_panel(g):
  for j in 3:
   var key=["stats","history","log"][j]
   btn(["Classement","Mains","Journal"][j],x+13+j*191,y+11,182,59,toggle_tab.bind(key),drawer==key,22)
- if state.me==state.host and g.phase!="end":
+ if g.get("breakUntil"):
+  txt("Pause",x+590,y+11,173,59,22,GOLD)
+ elif state.me==state.host and g.phase!="end":
   btn("Reprise" if g.has("paused") else "Pause",x+590,y+11,173,59,request_pause,g.has("paused"),22)
  btn("×",x+816,y+11,85,59,toggle_tab.bind(""),false,32)
  if drawer=="stats":
@@ -1140,8 +1158,10 @@ func tournament_panel(g):
    for k in 5:
     txt(rows[j][k],x+[16,117,409,585,723][k],y+75+j*33,[93,280,166,135,174][k],33,21,GOLD if not j else (MINT if order[j-1].i==state.me else IVORY))
  elif drawer=="log":
-  var lines=g.log.slice(-10)
-  for j in lines.size(): txt(lines[j],x+12,y+78+j*36,892,36,22)
+  if g.get("breakAt"):
+   break_hint=txt("",x+12,y+76,892,38,22,GOLD)
+  var lines=g.log.slice(-9)
+  for j in lines.size(): txt(lines[j],x+12,y+118+j*36,892,36,22)
  else:
   var history=g.get("history",[])
   if not history:
@@ -1176,3 +1196,15 @@ func celebration():
   t.tween_property(gleam,"position:y",925,randf_range(2.2,4.2)).set_delay(d)
   t.tween_property(gleam,"rotation",randf_range(2,7),3).set_delay(d)
   t.tween_property(gleam,"modulate:a",0,2.4).set_delay(d+.3)
+
+func paused_controls(g):
+ var y=536 if compact else 760
+ if g.get("breakUntil"):
+  break_clock=txt(duration(g.breakUntil-state.now),32,y,297,112,54,GOLD,true)
+  txt("Pause de 4 minutes",319,y+7,854,52,30,GOLD,true)
+  txt("Reprise automatique   •   Blindes et temps de parole suspendus",291,y+61,884,45,23,MINT)
+ elif state.me==state.host:
+  txt("Tournoi en pause",55,y,555,110,34,GOLD,true)
+  btn("Reprendre le tournoi",625,y+10,509,90,request_pause,true,28)
+ else:
+  txt("Tournoi en pause   •   Reprise par l’hôte",34,y,1130,110,30,GOLD,true)

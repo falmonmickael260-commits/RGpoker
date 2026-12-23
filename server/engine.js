@@ -1,6 +1,7 @@
 const {randomInt}=require('node:crypto')
 const {equity}=require('./equity')
 const ranks='23456789TJQKA', names=['Carte haute','Paire','Double paire','Brelan','Quinte','Couleur','Full','Carré','Quinte flush','Quinte flush royale']
+const BREAK_AT=30*60*1000,BREAK_LENGTH=4*60*1000
 const levels=[10,20,30,50,75,100,150,200,300,400,500,750,1000,1500,2000,3000,5000,7500,10000,15000]
 const blind=i=>levels[i]??Math.min(500000,Math.round(15*1.5**(i-19))*1000)
 function deck(){
@@ -99,7 +100,7 @@ function legal(g){
  return {call:Math.min(p.stack,g.price-p.bet),raise,min:Math.min(min,max),max}
 }
 function act(g,i,seq,a,n,now=Date.now(),timeout=false){
- if(g.paused||g.phase!=='play'||g.turn!==i||g.seq!==seq||!timeout&&now>=g.until)return false
+ if((!timeout&&breakDue(g,now))||g.paused||g.phase!=='play'||g.turn!==i||g.seq!==seq||!timeout&&now>=g.until)return false
  const p=g.ps[i],l=legal(g)
  if(a==='fold'){p.fold=true;p.status='Fold'}
  else if(a===(l.call?'call':'check')){p.status=l.call?'Call':'Check';pay(p,l.call)}
@@ -165,8 +166,33 @@ function settle(g,now){
   const p=ps.find(p=>p.stack);p.place=1;p.seconds=Math.floor((now-g.start)/1000)
  }
 }
+function breakDue(g,now){
+ return g.phase!=='end'&&!g.paused&&!g.breakTaken&&now>=g.start+BREAK_AT
+}
+// Use absolute deadlines so timer jitter and restarts cannot extend the break.
+function syncBreak(g,now){
+ let changed=false
+ if(breakDue(g,now)){
+  g.breakTaken=true
+  g.paused=g.start+BREAK_AT
+  g.breakUntil=g.paused+BREAK_LENGTH
+  g.log.push('Pause automatique • 4 minutes')
+  g.seq++
+  changed=true
+ }
+ if(g.breakUntil&&now>=g.breakUntil){
+  g.start+=BREAK_LENGTH
+  g.until+=BREAK_LENGTH
+  delete g.breakUntil
+  delete g.paused
+  g.log.push('Reprise automatique')
+  g.seq++
+  changed=true
+ }
+ return changed
+}
 function pause(g,now){
- if(g.phase==='end')return false
+ if(g.phase==='end'||g.breakUntil||breakDue(g,now))return false
  if(g.paused){
   const elapsed=now-g.paused
   g.start+=elapsed
@@ -180,6 +206,7 @@ function pause(g,now){
  return true
 }
 function tick(g,now){
+ if(syncBreak(g,now))return true
  if(g.paused||now<g.until)return false
  if(g.phase==='runout'){
   g.deck.pop()
@@ -193,4 +220,4 @@ function tick(g,now){
  if(g.phase==='play')return act(g,g.turn,g.seq,legal(g).call?'fold':'check',0,now,true)
  return false
 }
-module.exports={pause,game,act,legal,tick,pots,deck,five,best,blind,settle,deal}
+module.exports={syncBreak,BREAK_AT,BREAK_LENGTH,pause,game,act,legal,tick,pots,deck,five,best,blind,settle,deal}

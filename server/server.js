@@ -1,6 +1,6 @@
 const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
 const {WebSocketServer}=require('ws')
-const {game,act,legal,tick,pots,blind,best,pause}=require('./engine')
+const {game,act,legal,tick,pots,blind,best,pause,syncBreak,BREAK_AT}=require('./engine')
 const dir=process.env.DATA_DIR||'./data'
 fs.mkdirSync(dir,{recursive:true})
 if(process.getuid?.()===0&&dir==="/data"){fs.chownSync(dir,1000,1000);process.setgroups([]);process.setgid(1000);process.setuid(1000)}
@@ -27,7 +27,7 @@ function snapshot(r,i){
  const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/420000)
  const mine=ps[i]
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
- s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
+ s.g={...state,current,breakAt:g.breakTaken?null:g.start+BREAK_AT,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
   next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*420000,
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?legal(g):null}
  return s
@@ -113,9 +113,10 @@ wss.on('connection',(w,req)=>{
     if(a==='create')room.ownerProof=signature(room)
     w.send(JSON.stringify({token,code:room.code}))
    }
-   clearTimeout(authTimer);r=room;peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
+   clearTimeout(authTimer);r=room;if(r.g)syncBreak(r.g,Date.now());peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
   }
   if(peers.get(u.key)!==w)return
+  if(r.g&&syncBreak(r.g,Date.now()))sync(r)
   const i=r.users.indexOf(u)
   if(a==='ping'){
    if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/420000))return w.send(JSON.stringify(snapshot(r,i)))
@@ -167,7 +168,7 @@ wss.on('connection',(w,req)=>{
  })
  w.on('close',()=>{
   if(!u||peers.get(u.key)!==w)return
-  if(u===r.users[0]&&r.g?.paused){pause(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
+  if(u===r.users[0]&&r.g?.paused&&!r.g.breakUntil){pause(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
   peers.delete(u.key);u.ready=false;u.off=Date.now();note(r,u.name+' hors ligne');sync(r)
  })
 })

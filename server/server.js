@@ -1,0 +1,150 @@
+const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
+const {WebSocketServer}=require('ws')
+const {game,act,legal,tick,pots,blind}=require('./engine')
+const dir=process.env.DATA_DIR||'./data'
+fs.mkdirSync(dir,{recursive:true})
+if(process.getuid?.()===0&&dir==="/data"){fs.chownSync(dir,1000,1000);process.setgroups([]);process.setgid(1000);process.setuid(1000)}
+const rooms=new Map(),peers=new Map(),rates=new Map()
+for(const file of fs.readdirSync(dir).filter(x=>/^[A-Z2-9]{6}\.json$/.test(x))){
+ const r=JSON.parse(fs.readFileSync(dir+'/'+file))
+ for(const u of r.users)u.off=Date.now()
+ rooms.set(r.code,r)
+}
+const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
+const online=u=>peers.has(u.key)
+function snapshot(r,i){
+ const g=r.g, now=Date.now()
+ const s={now,code:r.code,host:r.host,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j])}))}
+ if(!g)return s
+ const {deck,ps,...state}=g
+ const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
+ const level=Math.floor((now-g.start)/420000)
+ s.g={...state,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
+  next:blind(level+1),levelNow:level,change:g.start+(level+1)*420000,
+  pending:blind(level),pots:pots(ps).map(p=>p.size),legal:i===g.turn?legal(g):null}
+ return s
+}
+function sync(r){
+ if(!online(r.users[r.host])){const j=r.users.findIndex(online);if(j>=0)r.host=j}
+ r.saved=Date.now()
+ const f=dir+'/'+r.code+'.json'
+ fs.writeFileSync(f+'.tmp',JSON.stringify(r),{mode:0o600,flush:true})
+ fs.renameSync(f+'.tmp',f)
+ r.users.forEach((u,i)=>{
+  const w=peers.get(u.key)
+  if(w?.readyState===1){
+   if(w.bufferedAmount>131072)return w.terminate()
+   w.send(JSON.stringify(snapshot(r,i)))
+  }
+ })
+}
+const abc='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+function code(){
+ let c
+ do c=Array.from({length:6},()=>abc[crypto.randomInt(abc.length)]).join('')
+ while(rooms.has(c))
+ return c
+}
+const httpd=http.createServer((req,res)=>{
+ const path=req.url.split('?')[0]
+ if(path==='/health')return res.end('Royale OK')
+ const file=path==='/'?'index.html':path.slice(1)
+ if(!/^index[.][a-zA-Z0-9.]+$/.test(file)||!fs.existsSync('web/'+file)){res.writeHead(404);return res.end()}
+ res.setHeader('content-type',({html:'text/html',js:'application/javascript',wasm:'application/wasm',png:'image/png'})[file.split('.').pop()]||'application/octet-stream')
+ res.setHeader('Cache-Control','no-cache')
+ fs.createReadStream('web/'+file).on('error',()=>res.destroy()).pipe(res)
+})
+const wss=new WebSocketServer({server:httpd,maxPayload:2048})
+function limit(key,max){
+ const now=Date.now()
+ let x=rates.get(key)
+ if(!x||x.end<now){x={n:0,end:now+10000};rates.set(key,x)}
+ return ++x.n>max
+}
+function note(r,text,i=-1){r.chat.push({text,i});r.chat=r.chat.slice(-30)}
+wss.on('connection',(w,req)=>{
+ const ip=process.env.RAILWAY_ENVIRONMENT_ID && req.headers['x-real-ip'] || req.socket.remoteAddress
+ if(wss.clients.size>500||limit(ip,100)||process.env.ORIGIN&&req.headers.origin&&req.headers.origin!==process.env.ORIGIN)return w.close()
+ let r,u
+ const authTimer=setTimeout(()=>{if(!u)w.terminate()},15000)
+ w.once('close',()=>clearTimeout(authTimer))
+ const error=message=>{console.warn('Refus',message);w.send(JSON.stringify({error:message}))}
+ w.alive=true;w.on('pong',()=>w.alive=true);w.on('error',e=>console.error(e.message))
+ w.on('message',raw=>{
+  if(limit(w,60))return w.close()
+  let m
+  try{m=JSON.parse(raw)}catch{return w.close()}
+  if(!m||typeof m.a!=='string')return
+  const {a}=m
+  if(!u){
+   if(limit(ip+'join',80))return w.close()
+   let room=rooms.get(m.code)
+   let token
+   if(a==='resume'){
+    if(typeof m.token!=='string'||!room)return error('Session expirée')
+    u=room.users.find(x=>x.key===hash(m.token))
+    if(!u)return error('Session expirée')
+    peers.get(u.key)?.close(4002,'Replaced')
+   }else{
+    if(!['create','join'].includes(a)||typeof m.name!=='string'||!m.name.trim()||m.name.length>14||/[\x00-\x1f]/.test(m.name)||!Number.isInteger(m.skin)||m.skin<0||m.skin>11)return error('Profil invalide')
+    if(a==='create'){
+     if(rooms.size>=500)return error('Serveur complet')
+     room={code:code(),users:[],host:0,chat:[]};rooms.set(room.code,room)
+    }
+    if(!room||room.g||room.users.length>=10)return error('Salon fermé ou introuvable')
+    if(room.users.some(x=>x.name===m.name.trim()))return error('Pseudo déjà pris')
+    token=crypto.randomBytes(32).toString('hex')
+    u={name:m.name.trim(),skin:m.skin,key:hash(token),ready:false}
+    room.users.push(u)
+    w.send(JSON.stringify({token,code:room.code}))
+   }
+   clearTimeout(authTimer);r=room;peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
+  }
+  if(peers.get(u.key)!==w)return
+  const i=r.users.indexOf(u)
+  if(a==='ping'){
+   if(r.g&&m.level!==undefined&&m.level!==Math.floor((Date.now()-r.g.start)/420000))return w.send(JSON.stringify(snapshot(r,i)))
+   return w.send(JSON.stringify({pong:Date.now()}))
+  }
+  if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
+  else if(a==='ready'&&!r.g)u.ready=!u.ready
+  else if(a==='start'&&!r.g&&i===r.host&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
+   r.g=game(r.users);r.g.id=crypto.randomUUID();note(r,'Tournoi lancé')
+  }else if(a==='again'&&i===r.host&&r.g?.phase==='end'){
+   delete r.g;r.users.forEach(x=>x.ready=false);note(r,'Nouveau tournoi')
+  }else if(a==='leave'&&(!r.g||r.g.phase==='end')){
+   peers.delete(u.key);r.users.splice(i,1)
+   if(!r.users.length){rooms.delete(r.code);fs.rmSync(dir+'/'+r.code+'.json',{force:true})}
+   else{
+    r.host=Math.max(0,r.host-Number(i<r.host))%r.users.length
+    if(r.g)delete r.g
+    r.chat=[];sync(r)
+   }
+   return w.close()
+  }else if(!r.g||r.g.id!==m.id||!act(r.g,i,m.seq,a,m.n))return error('Action refusée')
+  sync(r)
+ })
+ w.on('close',()=>{
+  if(!u||peers.get(u.key)!==w)return
+  peers.delete(u.key);u.ready=false;u.off=Date.now();note(r,u.name+' hors ligne');sync(r)
+ })
+})
+setInterval(()=>{
+ const now=Date.now()
+ for(const r of rooms.values()){
+  if(!r.users.some(online)){
+   if(now-r.saved>86400000){rooms.delete(r.code);fs.rmSync(dir+'/'+r.code+'.json',{force:true})}
+   continue
+  }
+  if(r.g&&tick(r.g,now))sync(r)
+  else if(!r.g&&r.users.some(x=>!online(x)&&now-(x.off||r.saved)>90000)){
+   const h=r.users[r.host];r.users=r.users.filter(x=>online(x)||now-(x.off||r.saved)<=90000)
+   r.host=Math.max(0,r.users.indexOf(h));r.chat=[];sync(r)
+  }
+ }
+},100)
+setInterval(()=>{
+ for(const [k,v] of rates)if(v.end<Date.now())rates.delete(k)
+ for(const w of wss.clients){if(!w.alive)w.terminate();else{w.alive=false;w.ping()}}
+},15000)
+httpd.listen(process.env.PORT||8080,()=>console.log('Royale ready'))

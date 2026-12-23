@@ -1,0 +1,72 @@
+# Royale • RGpoker
+
+Texas Hold’em No Limit privé pour 2 à 10 amis. Uniquement des jetons fictifs. Client Godot 4.4.1 en GDScript et serveur autoritaire Node.js 24. La version Web compilée se trouve dans `server/web`. Le serveur diffuse le jeu et les WebSockets sur le même port.
+
+## Jouer localement
+
+Depuis la racine avec Docker
+
+```sh
+docker build -t royale .
+docker run --name royale -p 8080:8080 -v royale-data:/data royale
+```
+
+Ou avec Node.js 24
+
+```sh
+cd server
+npm ci
+npm test
+npm start
+```
+
+Ouvrir http://localhost:8080 dans deux profils de navigateur distincts. Choisir deux pseudonymes différents dans **Personnaliser mon personnage**. Un joueur crée le salon, l’autre entre le code. Chacun clique sur **Je suis prêt**, puis l’hôte lance la partie. Une seule connexion active par session. Deux onglets d’un même profil peuvent partager le stockage de Godot. Ne jamais transmettre son fichier de préférences.
+
+## Railway
+
+1. Créer un service depuis le dépôt GitHub RGpoker, branche main, à la racine. Le Dockerfile embarque le client Web. La dépendance ws est fournie pour une installation hors ligne contrôlée par le fichier de verrouillage.
+2. **Avant la première partie, monter un volume persistant sur /data**. Prévoir des sauvegardes. Une seule réplique, une seule région. Ne pas utiliser plusieurs processus pour ce stockage par fichiers. Désactiver la mise en veille si le forfait le permet.
+3. Railway fournit PORT. Le conteneur utilise 8080 par défaut, écoute sur toutes les interfaces et vérifie sa santé sur /health. Générer un domaine HTTPS dans Networking. Facultatif, définir ORIGIN sur l’origine exacte, par exemple https://exemple.up.railway.app sans barre finale, pour filtrer les origines Web.
+4. Le navigateur déduit automatiquement wss du domaine HTTPS. Railway termine TLS. Pour les applications natives, renseigner wss://exemple.up.railway.app dans **Paramètres**. Ne jamais utiliser ws sur Internet.
+5. Contrôler /health et le chargement du jeu. Depuis server après npm ci, exécuter `URL=wss://exemple.up.railway.app node soak.js` sur un service de test. Vérifier ensuite une partie à deux, la coupure du réseau et un redéploiement de test avec le volume. Ne pas redéployer pendant un vrai tournoi.
+
+[Limites réseau Railway](https://docs.railway.com/networking/public-networking/specs-and-limits) · [Volumes](https://docs.railway.com/volumes)
+
+### Comportement en cas de panne
+
+Le serveur envoie un ping WebSocket toutes les 15 secondes. Le client envoie aussi un message toutes les 5 secondes. Après 16 secondes sans réponse, il remplace la connexion et tente de récupérer l’état complet. Les tentatives sont espacées progressivement, jusqu’à environ 10 secondes. Le jeton de reprise aléatoire de 256 bits reste dans user://royale.cfg. Seule son empreinte est conservée sur le serveur. Effacer les données du navigateur ou changer de domaine fait perdre l’accès à cette session.
+
+Une coupure ne suspend pas les 30 secondes de réflexion. À expiration, le serveur choisit parole si possible, sinon abandon de la main. Il ne rejoue jamais automatiquement une mise. Le premier joueur connecté disponible reprend la fonction d’hôte. Avant lancement, une place déconnectée est libérée après 90 secondes. Après lancement elle reste réservée. Les salons entièrement hors ligne expirent après 24 h. Quand plus personne n’est connecté, le serveur diffère le traitement des actions jusqu’au retour d’un participant. Les horloges restent fondées sur le temps réel.
+
+Les fichiers JSON privés contiennent le paquet et les mains. Chaque mutation est écrite et synchronisée dans un fichier temporaire puis renommée avant diffusion. Protéger les sauvegardes et ne jamais exposer /data. Les journaux, le filtrage des origines et la limitation de débit ne remplacent pas un audit de sécurité. Le code à six caractères est une invitation à partager uniquement entre amis.
+
+## Architecture et réglages
+
+- `server/engine.js` gère les blindes, les mises, les tours, les pots et le classement. Mélange Fisher-Yates par crypto.randomInt. Évaluation des 21 choix de cinq cartes, puis comparaison des rangs et départage par kickers. Une mise excédentaire sans adversaire est rendue. Chaque niveau de contribution définit ses ayants droit. Le reste du partage est attribué dans le sens du jeu après le bouton.
+- `server/server.js` traite create, join, resume, ready, start, chat, fold, check, call, raise, again et leave. Une relance contient le total visé pour la rue. Chaque action exige la bonne session, le bon siège, le bon tournoi et le numéro de séquence courant. Le serveur retire le paquet et les mains cachées de chaque réponse. Les spectateurs éliminés n’ont plus de tour.
+- `client/main.gd` construit l’interface 1600 × 900 redimensionnée en paysage, gère les préférences et les animations. Les cartes des spectateurs restent masquées tant qu’elles ne sont pas publiquement révélées. Les modes faible, moyen et élevé adaptent les animations. Le mode faible vise 30 images/s, les autres 60.
+- Pour modifier les blindes, éditer levels (petites blindes) et blind dans engine.js. Les grosses blindes valent le double. Remplacer 420000 dans les deux fichiers JS pour changer la durée en millisecondes. Le délai de décision est 30000 dans advance. Le capital de 10000 intervient aussi dans le contrôle de conservation, les tests et les textes du client. Ne pas modifier pendant un tournoi.
+- Les douze portraits occupent quatre colonnes et trois lignes dans client/art/players.png. Garder les marges du fichier ou adapter actor et ses rectangles de découpe. La table et la croupière sont dans table.png, le décor dans lounge.png. Images originales générées pour le projet. Sons synthétiques provisoires régénérables depuis client avec `python3 ../sounds.py`. Polices DejaVu et licence dans art. Licence ws dans server/LICENSE-ws. [Licence Godot](https://godotengine.org/license/).
+
+## Export
+
+Importer client/project.godot dans Godot 4.4.1 et installer les modèles d’export correspondants. Conserver le rendu Compatibility. Après une modification, reconstruire le Web avant de pousser le dépôt.
+
+```sh
+cd client
+godot --headless --import
+godot --headless --export-release Web
+```
+
+- **Web** — le préréglage fourni, sans threads, écrit dans server/web. Servir via HTTP ou HTTPS. L’ouverture directe du HTML depuis le disque ne fonctionne pas.
+- **Windows et macOS** — ajouter le préréglage correspondant, exporter et signer selon le système de distribution. Régler l’adresse WSS dans le menu.
+- **Android** — installer OpenJDK 17 et Android SDK, configurer leurs chemins dans Godot, ajouter Android, activer la permission INTERNET, définir l’identifiant du paquet et la clé de signature. Exporter un APK de test ou un AAB signé.
+- **iOS** — depuis macOS avec Xcode, ajouter iOS, renseigner Team ID et Bundle ID, exporter le projet Xcode, signer et tester sur appareil en paysage. Utiliser WSS avec un certificat valide.
+
+## Vérification et limites
+
+`npm test` dans server couvre notamment les catégories, kickers, égalités, relances courtes cumulées, remboursements, pots multiples, éliminations, délais, duel, niveaux et conservation. Il simule 20 tournois pour chaque taille et lance un serveur temporaire sur le port 18977 avec dix clients et un redémarrage. Le script soak.js maintient dix connexions pendant 125 secondes. Le script restart.cjs redémarre volontairement un conteneur Docker de test nommé royale-qa, port local 18082, avec un volume. Ne jamais le lancer sur la production.
+
+Les scripts tests/recover.py et tests/duel.py utilisent Python, Playwright et Chromium installé dans /usr/bin/chromium, avec le serveur local sur 8080. Le premier coupe silencieusement les messages puis recharge la page. Le second pilote un duel à tapis contre un client automatisé. Les durées et clics dépendent de la vitesse de rendu. Une égalité peut imposer une deuxième main.
+
+Version jouable en validation. Les personnages sont des illustrations en buste avec mouvements simples. La croupière fait partie du décor de table. Il reste à créer les gestes articulés, les manipulations détaillées, les effets de finale cinématographiques et les sons enregistrés. Le rendu mobile, les exports natifs, la charge prolongée, le fonctionnement sur le domaine Railway réel et la résistance aux pannes de stockage restent à qualifier. Les essais locaux ne garantissent pas une connexion permanente.

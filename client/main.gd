@@ -60,6 +60,11 @@ var wager = 0
 var view = "home"
 var join_draft = ""
 var profile_return = "home"
+var web_input
+var web_field: LineEdit
+var web_input_cb
+var web_key_cb
+var web_is_code = false
 
 var last_chat = ""
 var old_hand = -1
@@ -197,7 +202,7 @@ func actor(k,x,y,w):
   tw.tween_property(p,"position:y",float(y),1.6+k*.05).set_trans(Tween.TRANS_SINE)
  return p
 
-func measure():
+func measure(keep_layout=false):
  var available=size
  var portrait=size.y>size.x
  if portrait: available=Vector2(size.y,size.x)
@@ -205,11 +210,12 @@ func measure():
  if OS.has_feature("web"):
   var ratio=float(JavaScriptBridge.eval("window.devicePixelRatio || 1"))
   css/=maxf(ratio,1.0)
- compact=css.x<1150 or css.y<615 or portrait or OS.has_feature("mobile") or available.aspect()<1.55
+ if not keep_layout:
+  compact=css.x<1150 or css.y<615 or portrait or OS.has_feature("mobile") or available.aspect()<1.55
+  var small=compact and view in ["home","table","lobby","join","owner","profile"]
+  logical=Vector2(1200,660) if small else Vector2(1600,900)
  ui.rotation=PI/2 if portrait else 0
  ui.position=Vector2(size.x,0) if portrait else Vector2.ZERO
- var small=compact and view in ["home","table","lobby","join","owner","profile"]
- logical=Vector2(1200,660) if small else Vector2(1600,900)
  var fit=Vector2(available.x/logical.x,available.y/logical.y)
  # Limit distortion on ultrawide devices and square tablets.
  fit.x=minf(fit.x,fit.y*1.24)
@@ -223,8 +229,14 @@ func reflow():
  if not is_node_ready(): return
  # A mobile keyboard may resize the canvas while a LineEdit owns focus.
  # Keep that field alive instead of destroying its active IME connection.
+ if web_input and OS.has_feature("web"):
+  var doc=JavaScriptBridge.get_interface("document")
+  if doc.activeElement and str(doc.activeElement.id)=="rgpoker-entry-input":
+   measure(true)
+   position_web_input()
+   return
  if not state and get_viewport().gui_get_focus_owner() is LineEdit:
-  measure()
+  measure(true)
   return
  if is_instance_valid(chat_entry): draft=chat_entry.text
  if state:
@@ -233,6 +245,7 @@ func reflow():
  else: menu(view)
 
 func reset():
+ clear_web_input()
  measure()
  for n in ui.get_children():
   ui.remove_child(n)
@@ -307,6 +320,7 @@ func menu(page="home"):
   var name_field = input(nick,315,615,360,60,14)
   name_field.placeholder_text="Ton pseudo"
   name_field.text_changed.connect(func(v): nick=v)
+  native_web_input(name_field,false,26)
   for j in 12:
    var x = 732+j%4*155
    var y = 185+int(j/4)*176
@@ -326,6 +340,72 @@ func menu(page="home"):
  else:
   var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Blindes toutes les 7 min. Pause automatique de 4 min après 30 min de jeu.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
+
+# Use a real HTML input for the two guest fields on Web. Unlike the
+# experimental hidden Godot keyboard, an iOS tap targets the input itself.
+func native_web_input(field:LineEdit,is_code:bool,font_size:int):
+ if not OS.has_feature("web"): return
+ var document=JavaScriptBridge.get_interface("document")
+ if not document: return
+ web_field=field
+ web_is_code=is_code
+ web_input=document.createElement("input")
+ web_input.id="rgpoker-entry-input"
+ web_input.type="text"
+ web_input.inputMode="numeric" if is_code else "text"
+ web_input.autocomplete="off"
+ web_input.setAttribute("autocapitalize","off")
+ web_input.setAttribute("spellcheck","false")
+ web_input.setAttribute("aria-label","Code à 4 chiffres" if is_code else "Ton pseudo")
+ web_input.maxLength=field.max_length
+ web_input.placeholder=field.placeholder_text
+ web_input.value=field.text
+ web_input.style.cssText="position:fixed;left:0;top:0;z-index:10;box-sizing:border-box;transform-origin:0 0;background:#15292b;color:#f5e8ce;border:1px solid #856e49;border-radius:10px;text-align:center;padding:0 12px;font-family:Arial,sans-serif;font-size:%dpx;outline-offset:2px;"%font_size
+ web_input_cb=JavaScriptBridge.create_callback(_web_text_changed)
+ web_key_cb=JavaScriptBridge.create_callback(_web_key_down)
+ web_input.addEventListener("input",web_input_cb)
+ web_input.addEventListener("keydown",web_key_cb)
+ document.body.appendChild(web_input)
+ field.hide()
+ position_web_input()
+
+func position_web_input():
+ if not web_input or not is_instance_valid(web_field): return
+ var canvas=JavaScriptBridge.get_interface("document").getElementById("canvas")
+ var r=canvas.getBoundingClientRect()
+ var xf=web_field.get_global_transform_with_canvas()
+ var sx=float(r.width)/maxf(size.x,1)
+ var sy=float(r.height)/maxf(size.y,1)
+ web_input.style.width="%fpx"%web_field.size.x
+ web_input.style.height="%fpx"%web_field.size.y
+ web_input.style.transform="matrix(%f,%f,%f,%f,%f,%f)"%[xf.x.x*sx,xf.x.y*sy,xf.y.x*sx,xf.y.y*sy,float(r.left)+xf.origin.x*sx,float(r.top)+xf.origin.y*sy]
+
+func _web_text_changed(_args):
+ if not web_input or not is_instance_valid(web_field): return
+ var value=str(web_input.value)
+ if web_is_code:
+  join_edit(value,web_field)
+  web_field.text=join_draft
+  if value!=join_draft: web_input.value=join_draft
+ else:
+  nick=value.left(14)
+  web_field.text=nick
+
+func _web_key_down(args):
+ if args.size()==0 or str(args[0].key)!="Enter": return
+ args[0].preventDefault()
+ _web_text_changed([])
+ if web_is_code: join_room.call_deferred(join_draft)
+ else: validate_profile.call_deferred()
+
+func clear_web_input():
+ if web_input:
+  _web_text_changed([])
+  web_input.remove()
+ web_input=null
+ web_field=null
+ web_input_cb=null
+ web_key_cb=null
 
 func open_profile(origin="home"):
  profile_return=origin
@@ -351,6 +431,7 @@ func code_key(field:LineEdit,key:String):
  join_edit(value,field)
  field.text=join_draft
  field.caret_column=join_draft.length()
+ if web_input and web_field==field: web_input.value=join_draft
 
 func join_menu():
  var dx=(logical.x-1200)/2
@@ -368,6 +449,7 @@ func join_menu():
  field.add_theme_font_size_override("font_size",42)
  field.text_changed.connect(join_edit.bind(field))
  field.text_submitted.connect(join_room)
+ native_web_input(field,true,42)
  btn("Rejoindre",dx+60,dy+480,504,90,func(): join_room(field.text),true,32)
  var keys=["1","2","3","4","5","6","7","8","9","Effacer","0","⌫"]
  for j in keys.size():
@@ -384,6 +466,7 @@ func compact_profile():
  name_field.placeholder_text="Ton pseudo"
  name_field.add_theme_font_size_override("font_size",30)
  name_field.text_changed.connect(func(v): nick=v)
+ native_web_input(name_field,false,30)
  btn("Valider",44,529,372,80,validate_profile,true,30)
  for j in 12:
   var x=451+j%4*176

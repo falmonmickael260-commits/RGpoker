@@ -64,7 +64,8 @@ var web_input
 var web_field: LineEdit
 var web_input_cb
 var web_key_cb
-var web_is_code = false
+var web_input_kind = ""
+var owner_draft = ""
 
 var last_chat = ""
 var old_hand = -1
@@ -82,7 +83,14 @@ func _ready():
   endpoint = str(JavaScriptBridge.eval("location.origin.replace(/^http/, 'ws')"))
  cfg.load("user://royale.cfg")
  nick = cfg.get_value("p","nick",nick)
- skin = cfg.get_value("p","skin",skin)
+ skin = clampi(int(cfg.get_value("p","skin",skin)),0,11)
+ if OS.has_feature("web"):
+  var stored = JavaScriptBridge.eval("try { localStorage.getItem('rgpoker-profile') || '' } catch (_) { '' }")
+  if stored is String and not stored.is_empty():
+   var profile = JSON.parse_string(stored)
+   if profile is Dictionary:
+    nick = str(profile.get("nick",nick)).left(14)
+    skin = clampi(int(profile.get("skin",skin)),0,11)
  quality = cfg.get_value("p","quality",2)
  endpoint = cfg.get_value("p","url",endpoint)
  sound = cfg.get_value("p","sound",true)
@@ -112,6 +120,20 @@ func save():
  cfg.set_value("p","ambient",ambient)
  cfg.save("user://royale.cfg")
  Engine.max_fps = 30 if quality == 0 else 60
+
+func save_profile():
+ cfg.set_value("p","nick",nick)
+ cfg.set_value("p","skin",skin)
+ cfg.save("user://royale.cfg")
+ if OS.has_feature("web"):
+  var value = JSON.stringify(JSON.stringify({"nick":nick,"skin":skin}))
+  JavaScriptBridge.eval("try { localStorage.setItem('rgpoker-profile', "+value+") } catch (_) {}")
+
+func nickname_changed(value:String):
+ var next=value.left(14)
+ if nick==next: return
+ nick=next
+ save_profile()
 
 func fx(k):
  if not sound: return
@@ -277,13 +299,15 @@ func menu(page="home"):
   panel(cx-406,cy-293,812,586)
   txt("Ouvrir une table",cx-380,cy-254,760,68,41,GOLD,true)
   txt("Accès réservé au propriétaire",cx-380,cy-183,760,53,25,DIM)
-  var key_field=input("",cx-339,cy-100,678,87,8)
+  var key_field=input(owner_draft,cx-339,cy-100,678,87,8)
   key_field.secret=true
   key_field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
   key_field.placeholder_text="Code privé à 8 chiffres"
+  key_field.text_changed.connect(func(v): owner_draft=digits_only(v,8); key_field.text=owner_draft)
   key_field.text_submitted.connect(create_private.bind(key_field))
+  native_web_input(key_field,"owner",29)
   btn("Créer la table",cx-339,cy+19,678,86,func(): create_private(key_field.text,key_field),true,29)
-  btn("Retour",cx-339,cy+138,678,82,menu.bind("home"),false,25)
+  btn("Retour",cx-339,cy+138,678,82,leave_owner,false,25)
   return
  if page=="join":
   join_menu()
@@ -319,8 +343,8 @@ func menu(page="home"):
   txt("Ton pseudo",315,567,360,42,24,GOLD)
   var name_field = input(nick,315,615,360,60,14)
   name_field.placeholder_text="Ton pseudo"
-  name_field.text_changed.connect(func(v): nick=v)
-  native_web_input(name_field,false,26)
+  name_field.text_changed.connect(nickname_changed)
+  native_web_input(name_field,"name",26)
   for j in 12:
    var x = 732+j%4*155
    var y = 185+int(j/4)*176
@@ -341,31 +365,35 @@ func menu(page="home"):
   var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Blindes toutes les 7 min. Pause automatique de 4 min après 30 min de jeu.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
-# Use a real HTML input for the two guest fields on Web. Unlike the
+# Use a real HTML input for entry and profile fields on Web. Unlike the
 # experimental hidden Godot keyboard, an iOS tap targets the input itself.
-func native_web_input(field:LineEdit,is_code:bool,font_size:int):
+func native_web_input(field:LineEdit,kind:String,font_size:int):
  if not OS.has_feature("web"): return
  var document=JavaScriptBridge.get_interface("document")
  if not document: return
  web_field=field
- web_is_code=is_code
+ web_input_kind=kind
+ var is_code=kind!="name"
  web_input=document.createElement("input")
  web_input.id="rgpoker-entry-input"
- web_input.type="text"
+ web_input.type="password" if kind=="owner" else "text"
  web_input.inputMode="numeric" if is_code else "text"
  web_input.autocomplete="off"
+ web_input.setAttribute("enterkeyhint","done" if kind=="name" else "go")
  web_input.setAttribute("autocapitalize","off")
  web_input.setAttribute("spellcheck","false")
- web_input.setAttribute("aria-label","Code à 4 chiffres" if is_code else "Ton pseudo")
+ web_input.setAttribute("aria-label","Code privé à 8 chiffres" if kind=="owner" else ("Code à 4 chiffres" if is_code else "Ton pseudo"))
  web_input.maxLength=field.max_length
  web_input.placeholder=field.placeholder_text
  web_input.value=field.text
- web_input.style.cssText="position:fixed;left:0;top:0;z-index:10;box-sizing:border-box;transform-origin:0 0;background:#15292b;color:#f5e8ce;border:1px solid #856e49;border-radius:10px;text-align:center;padding:0 12px;font-family:Arial,sans-serif;font-size:%dpx;outline-offset:2px;"%font_size
+ web_input.style.cssText="position:fixed;left:0;top:0;z-index:10;box-sizing:border-box;transform-origin:0 0;background:#15292b;color:#f5e8ce;border:1px solid #856e49;border-radius:10px;text-align:center;padding:0 12px;font-family:Arial,sans-serif;font-size:%dpx;outline-offset:2px;pointer-events:auto;touch-action:manipulation;user-select:text;-webkit-user-select:text;"%font_size
  web_input_cb=JavaScriptBridge.create_callback(_web_text_changed)
  web_key_cb=JavaScriptBridge.create_callback(_web_key_down)
  web_input.addEventListener("input",web_input_cb)
  web_input.addEventListener("keydown",web_key_cb)
  document.body.appendChild(web_input)
+ field.virtual_keyboard_enabled=false
+ field.focus_mode=Control.FOCUS_NONE
  field.hide()
  position_web_input()
 
@@ -383,19 +411,24 @@ func position_web_input():
 func _web_text_changed(_args):
  if not web_input or not is_instance_valid(web_field): return
  var value=str(web_input.value)
- if web_is_code:
+ if web_input_kind=="join":
   join_edit(value,web_field)
   web_field.text=join_draft
   if value!=join_draft: web_input.value=join_draft
+ elif web_input_kind=="owner":
+  owner_draft=digits_only(value,8)
+  web_field.text=owner_draft
+  if value!=owner_draft: web_input.value=owner_draft
  else:
-  nick=value.left(14)
+  nickname_changed(value)
   web_field.text=nick
 
 func _web_key_down(args):
  if args.size()==0 or str(args[0].key)!="Enter": return
  args[0].preventDefault()
  _web_text_changed([])
- if web_is_code: join_room.call_deferred(join_draft)
+ if web_input_kind=="join": join_room.call_deferred(join_draft)
+ elif web_input_kind=="owner": create_private.call_deferred(owner_draft,web_field)
  else: validate_profile.call_deferred()
 
 func clear_web_input():
@@ -411,11 +444,11 @@ func open_profile(origin="home"):
  profile_return=origin
  menu("profile")
 
-func digits_only(value:String) -> String:
+func digits_only(value:String,limit:int=4) -> String:
  var result=""
  for c in value:
   if c in "0123456789": result+=c
- return result.left(4)
+ return result.left(limit)
 
 func join_edit(value:String,field:LineEdit):
  join_draft=digits_only(value)
@@ -449,7 +482,7 @@ func join_menu():
  field.add_theme_font_size_override("font_size",42)
  field.text_changed.connect(join_edit.bind(field))
  field.text_submitted.connect(join_room)
- native_web_input(field,true,42)
+ native_web_input(field,"join",42)
  btn("Rejoindre",dx+60,dy+480,504,90,func(): join_room(field.text),true,32)
  var keys=["1","2","3","4","5","6","7","8","9","Effacer","0","⌫"]
  for j in keys.size():
@@ -465,8 +498,8 @@ func compact_profile():
  var name_field=input(nick,44,437,372,67,14)
  name_field.placeholder_text="Ton pseudo"
  name_field.add_theme_font_size_override("font_size",30)
- name_field.text_changed.connect(func(v): nick=v)
- native_web_input(name_field,false,30)
+ name_field.text_changed.connect(nickname_changed)
+ native_web_input(name_field,"name",30)
  btn("Valider",44,529,372,80,validate_profile,true,30)
  for j in 12:
   var x=451+j%4*176
@@ -475,15 +508,19 @@ func compact_profile():
   actor(j,x+81,y+3,119)
 
 func choose(j):
+ if web_input: _web_text_changed([])
  skin=j
+ save_profile()
  menu("profile")
 
 func validate_profile():
+ if web_input and web_input_kind=="name": _web_text_changed([])
  nick=nick.strip_edges()
  if not nick:
   toast("Entre ton pseudo")
   return
- save()
+ if web_input and web_input_kind=="name": web_input.value=nick
+ save_profile()
  var destination=profile_return
  profile_return="home"
  menu(destination)
@@ -515,6 +552,9 @@ func toggle_sound(url):
  menu("settings")
 
 func join_room(s):
+ if web_input and web_input_kind=="join":
+  _web_text_changed([])
+  s=join_draft
  code=digits_only(s)
  if code.length()!=4:
   toast("Entre les quatre chiffres du salon")
@@ -528,14 +568,30 @@ func join_room(s):
  save()
  connect_room("resume" if token else "join")
 
+func leave_owner():
+ clear_web_input()
+ owner_draft=""
+ menu("home")
+
 func create_private(secret,field):
+ if web_input and web_input_kind=="owner":
+  _web_text_changed([])
+  secret=owner_draft
  if secret.length()!=8:
   toast("Saisis ton code privé à 8 chiffres")
   return
  if not endpoint.begins_with("wss://") and endpoint not in ["ws://localhost:8080","ws://127.0.0.1:8080"]:
   toast("Connexion sécurisée WSS requise")
   return
+ nick=nick.strip_edges()
+ if not nick:
+  open_profile("owner")
+  toast("Entre ton pseudo avant de créer")
+  return
+ save_profile()
+ owner_draft=""
  field.clear()
+ if web_input: web_input.value=""
  connect_room("create",secret)
 
 func connect_room(a,secret=""):

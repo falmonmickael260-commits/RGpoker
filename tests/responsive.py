@@ -1,0 +1,71 @@
+from playwright.sync_api import sync_playwright
+import time,json
+with sync_playwright() as pw:
+ b=pw.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader'])
+ p=b.new_page(viewport={'width':844,'height':390},has_touch=True,is_mobile=True,device_scale_factor=1)
+ p.on('console',lambda m:print(m.text[:250],flush=True) if m.type in ['error','warning'] else None)
+ p.on('pageerror',lambda m:print(m))
+ links=[];states=[];drops=[]
+ def route(ws):
+  remote=ws.connect_to_server()
+  links.append(ws)
+  def receive(m):
+   if ws in drops:return
+   d=json.loads(m)
+   if "users" in d and d["me"]==0: states.append(d)
+   ws.send(m)
+  def send(m):
+   if ws in drops:return
+   print(json.loads(m)['a'],flush=True)
+   remote.send(m)
+  ws.on_message(send);remote.on_message(receive)
+ p.route_web_socket('**/*',route)
+ p.goto('http://127.0.0.1:8080')
+ def until(fn):
+  end=time.time()+32
+  while not fn():
+   p.wait_for_timeout(120)
+   assert time.time()<end
+ def tap(x,y):
+  p.touchscreen.tap(x,y)
+  p.wait_for_timeout(650)
+ def shot(n):
+  p.wait_for_timeout(850)
+  p.screenshot(path='/tmp/royale-'+n+'.png')
+ p.wait_for_timeout(6800)
+ shot('menu')
+ tap(620,136)
+ until(lambda:states)
+ p.evaluate("""code=>{
+ window.friends=Array.from({length:9},(_,i)=>{
+ const s=new WebSocket('ws://127.0.0.1:8080')
+ let put=m=>s.send(JSON.stringify(m))
+ s.onopen=()=>put({a:'join',name:'Joueur '+(i+2),skin:(i+3)%12,code})
+ s.onmessage=e=>{
+ let m=JSON.parse(e.data)
+ if(m.token)put({a:'ready'})
+ if(m.g?.legal)put({a:m.g.legal.call?'call':'check',seq:m.g.seq,id:m.g.id})
+ }
+ return s
+ })
+ }""",states[0]['code'])
+ until(lambda:sum(u['ready'] for u in states[-1]['users'])==9)
+ shot('lobby')
+ tap(215,346)
+ until(lambda:states[-1]['users'][0]['ready'])
+ tap(625,346)
+ until(lambda:states[-1].get('g',{}).get('legal'))
+ shot('mobile')
+ for w,h in [(667,375),(1024,768),(1280,720),(390,844),(844,390)]:
+  p.set_viewport_size({'width':w,'height':h})
+  shot(str(w))
+ tap(614,332)
+ shot('raise')
+ tap(746,352)
+ until(lambda:states[-1]['g']['phase']!='play')
+ assert sum(q['stack'] for q in states[-1]['g']['ps'])==100000
+ p.wait_for_timeout(1200)
+ p.evaluate('friends.forEach(s=>s.close())')
+ p.wait_for_timeout(1000)
+ b.close()
+ print('OK')

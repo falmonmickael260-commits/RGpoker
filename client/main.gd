@@ -11,6 +11,9 @@ const CAST = preload("res://art/players.png")
 const TABLE = preload("res://art/table.png")
 const HALL = preload("res://art/lounge.png")
 const SOUNDS = [preload("res://art/deal.wav"),preload("res://art/chip.wav"),preload("res://art/win.wav"),preload("res://art/room.wav")]
+var compact=false
+var drawer=""
+var logical=Vector2(1600,900)
 var ui = Control.new()
 var cfg = ConfigFile.new()
 var ws = WebSocketPeer.new()
@@ -49,7 +52,8 @@ var old_id = ""
 
 func _ready():
  add_child(ui)
- ui.size = Vector2(1600,900)
+ resized.connect(reflow)
+ measure()
  if OS.has_feature("web"):
   endpoint = str(JavaScriptBridge.eval("location.origin.replace(/^http/, 'ws')"))
  cfg.load("user://royale.cfg")
@@ -157,19 +161,50 @@ func actor(k,x,y,w):
   tw.tween_property(p,"position:y",float(y),1.6+k*.05).set_trans(Tween.TRANS_SINE)
  return p
 
+func measure():
+ var available=size
+ var portrait=size.y>size.x
+ if portrait: available=Vector2(size.y,size.x)
+ var css=available
+ if OS.has_feature("web"):
+  var ratio=float(JavaScriptBridge.eval("window.devicePixelRatio || 1"))
+  css/=maxf(ratio,1.0)
+ compact=css.x<1150 or css.y<615 or portrait or OS.has_feature("mobile") or available.aspect()<1.55
+ ui.rotation=PI/2 if portrait else 0
+ ui.position=Vector2(size.x,0) if portrait else Vector2.ZERO
+ var small=compact and view in ["home","table","lobby","join"]
+ logical=Vector2(1200,660) if small else Vector2(1600,900)
+ var fit=Vector2(available.x/logical.x,available.y/logical.y)
+ # Limit distortion on ultrawide devices and square tablets.
+ fit.x=minf(fit.x,fit.y*1.24)
+ fit.y=minf(fit.y,fit.x*1.18)
+ var offset=(available-logical*fit)/2
+ ui.position+=offset.rotated(ui.rotation)
+ ui.size=logical
+ ui.scale=fit
+
+func reflow():
+ if not is_node_ready(): return
+ if is_instance_valid(chat_entry): draft=chat_entry.text
+ if state:
+  if view=="final": final_view()
+  else: redraw()
+ else: menu(view)
+
 func reset():
+ measure()
  for n in ui.get_children():
   ui.remove_child(n)
   n.queue_free()
  clock_label = null
  action_time = null
  chat_entry = null
- pic(HALL,0,0,1600,900)
- panel(0,0,1600,900,Color("02090e66"),Color.TRANSPARENT,0)
+ pic(HALL,-200,-320,logical.x+400,logical.y+640)
+ panel(-200,-320,logical.x+400,logical.y+640,Color("02090e66"),Color.TRANSPARENT,0)
 
 func toast(s):
  if is_instance_valid(notice): notice.queue_free()
- notice = txt(s,400,4,800,48,21,GOLD,false,self)
+ notice = txt(s,logical.x/2-400,4,800,48,23,GOLD)
  notice.add_theme_stylebox_override("normal",box(INK,GOLD))
  var tw = notice.create_tween()
  tw.tween_interval(3)
@@ -178,6 +213,20 @@ func toast(s):
 func menu(page="home"):
  view = page
  reset()
+ if page=="join" and compact:
+  panel(232,36,736,588)
+  btn("‹ Retour",255,58,172,78,menu.bind("home"),false,25)
+  txt("Rejoindre un salon",292,144,616,78,43,GOLD,true)
+  var entry=input("",322,244,556,86,6)
+  entry.placeholder_text="Code du salon"
+  entry.add_theme_font_size_override("font_size",34)
+  entry.text_submitted.connect(join_room)
+  btn("Rejoindre",322,358,556,91,func(): join_room(entry.text),true,30)
+  btn(nick+"   ·   Modifier le profil",322,483,556,80,menu.bind("profile"),false,25)
+  return
+ if page=="home" and compact:
+  compact_home()
+  return
  if page=="home":
   pic(TABLE,-248,276,1290,645)
   txt("♦",0,46,810,68,58,GOLD)
@@ -270,6 +319,7 @@ func send(m):
  if ws.get_ready_state()==WebSocketPeer.STATE_OPEN: ws.send_text(JSON.stringify(m))
 
 func home():
+ drawer=""
  send({"a":"leave"})
  ws.close()
  ws=WebSocketPeer.new()
@@ -347,8 +397,11 @@ func _process(_delta):
    action_time.text=duration(g.until-t)
 
 func lobby():
- reset()
  view="lobby"
+ reset()
+ if compact:
+  compact_lobby()
+  return
  txt("R O Y A L E",30,20,300,65,35,GOLD,true)
  btn("Quitter",1380,28,170,54,home)
  panel(50,108,1130,734)
@@ -474,8 +527,8 @@ func table_view():
  if g.phase=="end" and old_result:
   final_view()
   return
- reset()
  view="table"
+ reset()
  fresh=old_hand!=g.hand or old_id!=g.id
  var changed=current_seq!=g.seq or fresh
  var reveal=g.phase!="play" and not old_result
@@ -489,6 +542,9 @@ func table_view():
  if reveal: fx(2)
  elif fresh or old_board<g.board.size(): fx(0)
  elif changed: fx(1)
+ if compact:
+  compact_table(g,changed,reveal)
+  return
  panel(15,9,1560,64)
  txt("R O Y A L E",25,12,225,56,26,GOLD,true)
  txt("Main %d   •   %d en jeu"%[g.hand,g.ps.filter(func(p):return p.stack+p.total>0).size()],243,14,285,53,19)
@@ -624,6 +680,7 @@ func confirm_raise():
 
 func final_view():
  if not state.has("g") or state.g.phase!="end": return
+ view="final"
  reset()
  var ranking=state.g.ps.duplicate()
  ranking.sort_custom(func(a,b): return a.place<b.place)
@@ -641,3 +698,171 @@ func final_view():
   for k in 7: txt(rows[j][k],[586,654,836,940,1026,1132,1396][k],185+j*45,[66,181,100,84,105,260,134][k],43,17,GOLD if j<=1 else IVORY)
  btn("Menu principal",634,704,385,68,home)
  if state.host==state.me: btn("Rejouer",1078,704,404,68,send.bind({"a":"again"}),true)
+
+func compact_home():
+ pic(TABLE,-198,167,988,494)
+ txt("R O Y A L E",0,17,605,91,67,GOLD,true)
+ txt("TEXAS HOLD’EM    •    NO LIMIT",0,107,605,48,24)
+ panel(640,19,532,621)
+ actor(skin,743,30,112)
+ txt(nick,816,53,332,58,32)
+ txt("2 – 10 joueurs",816,110,332,40,23,DIM)
+ btn("Créer un salon",668,185,476,82,connect_room.bind("create"),true,29)
+ for j in 4:
+  btn(["Rejoindre un salon","Personnage","Paramètres","Règles du poker"][j],668,281+87*j,476,75,menu.bind(["join","profile","settings","rules"][j]),false,27)
+
+func toggle_drawer(which):
+ drawer="" if drawer==which else which
+ redraw()
+
+func compact_table(g,changed,reveal):
+ if changed and g.turn==state.me: drawer=""
+ pic(TABLE,55,43,1090,522)
+ panel(6,2,1188,60)
+ txt("Main %d  ·  %d en jeu"%[g.hand,g.ps.filter(func(p):return p.stack+p.total>0).size()],10,4,270,55,23)
+ clock_label=txt("",278,4,617,55,23,GOLD)
+ btn("Journal",905,3,155,57,toggle_drawer.bind("log"),drawer=="log",23)
+ btn("Chat",1066,3,126,57,toggle_drawer.bind("chat"),drawer=="chat",23)
+ var total=0
+ var lit=[]
+ for p in g.ps: total+=p.total
+ for res in g.result: lit.append_array(res.cards)
+ panel(403,218,394,47,Color("07171bf5"),Color("aa8951"),20)
+ txt("Pot   %d"%total if not g.result else g.result[0].name,330,218,540,47,30,GOLD,true)
+ for j in 5:
+  var x=386+j*88
+  if j<g.board.size(): card(g.board[j],x,270,78,g.board[j] in lit,(j-old_board)*.13 if j>=old_board else -1)
+  else: panel(x,270,78,110,Color("00181548"),Color("c6bea866"))
+ if g.pots.size()>1 and g.ps.any(func(q):return not q.stack and q.total):
+  txt(" + ".join(g.pots.map(func(v):return str(int(v)))),298,380,602,34,21)
+ old_board=g.board.size()
+ var slots=[[600,417],[248,417],[137,292],[137,178],[137,67],[404,67],[796,67],[1063,67],[1063,234],[952,417]]
+ var layouts=[[],[],[0,5],[0,5,6],[0,2,6,8],[0,2,5,6,8],[0,1,3,6,8,9],[0,1,3,5,6,8,9],[0,1,3,4,6,7,8,9],[0,1,3,4,5,6,7,8,9],[0,1,2,3,4,5,6,7,8,9]]
+ for j in g.ps.size():
+  var i=(int(state.me)+j)%g.ps.size()
+  var xy=slots[layouts[g.ps.size()][j]]
+  compact_seat(g,g.ps[i],xy[0],xy[1],j==0,reveal,lit)
+ previous=g.ps.duplicate(true)
+ compact_controls(g,total,changed)
+ if drawer=="log":
+  panel(274,71,652,460,INK,GOLD)
+  var lines=g.log.slice(-10)
+  for j in lines.size(): txt(lines[j],280,84+j*43,640,42,24)
+ elif drawer=="chat":
+  compact_chat()
+ if g.phase=="end":
+  var tw=ui.get_child(0).create_tween()
+  tw.tween_interval(3)
+  tw.tween_callback(final_view)
+
+func compact_seat(g,p,x,y,mine,reveal,lit):
+ var active=g.turn==p.i
+ var winner=g.result.any(func(r):return r.i==p.i)
+ var on=state.users[p.i].on
+ var w=338 if mine else 260
+ var left=x-w/2
+ panel(left,y,w,106,Color("164a3e") if active else Color("08171cf5"),GOLD if active or winner else Color("736044"))
+ var face=actor(p.skin,left+42,y+1,80)
+ if p.fold: face.modulate=Color("85878c")
+ var role=("D " if g.d==p.i else "")+("PB" if g.sbSeat==p.i else ("GB" if g.bbSeat==p.i else ""))
+ var tx=left+82
+ var tw=157 if mine else 174
+ txt(p.name,tx,y+1,tw,27,21,GOLD if active else IVORY)
+ txt("%d  ·  %d"%[p.stack,p.bet],tx,y+27,tw,26,20,MINT)
+ var status=p.status if on else "Absent"
+ if p.place>1: status="%de"%p.place
+ txt(role,tx,y+54,tw,23,18,GOLD)
+ if active: action_time=txt("",tx,y+76,tw,28,23,GOLD)
+ else: txt(status,tx,y+76,tw,28,20,GOLD if winner or status=="Tapis" else DIM)
+ if p.initial and (not p.fold or mine):
+  var cw=47 if mine else (35 if p.cards else 20)
+  for j in 2:
+   var c=p.cards[j] if p.cards else ""
+   var delay=(p.i+j*g.ps.size())*.04 if fresh else (p.i*.08 if reveal and c and not mine else -1)
+   card(c,(left+236 if mine else left+4)+j*(cw+2),y+102-cw*1.41,cw,c in lit,delay)
+ if winner and reveal: fly(chip(left+60,y+70),Vector2(586,245))
+ if p.bet and not fresh and previous and previous[p.i].bet!=p.bet:
+  var moving=chip(583,218)
+  fly(moving,Vector2(x,y+40))
+  moving.create_tween().tween_property(moving,"modulate:a",0,.25).set_delay(.35)
+
+func compact_controls(g,total,changed):
+ var l=g.legal
+ panel(5,530,1190,127)
+ if not g.legal:
+  var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
+  if g.ps[state.me].place>1: s="Spectateur   •   "+s
+  if g.result:
+   s="   /   ".join(g.result.map(func(r):return g.ps[r.i].name+" +%d"%r.amount))
+  txt(s,14,542,1170,100,29,GOLD,true)
+  return
+ btn("Se coucher",13,545,182,98,move.bind("fold"),false,25)
+ btn("Suivre %d"%l.call if l.call else "Parole",202,545,223,98,move.bind("call" if l.call else "check"),true,25)
+ if not l.raise: return
+ if changed: wager=l.min
+ var slider=put(HSlider.new(),447,604,475,48)
+ var rail=box(Color("415657"),Color.TRANSPARENT,6)
+ rail.content_margin_top=6
+ rail.content_margin_bottom=6
+ slider.add_theme_stylebox_override("slider",rail)
+ var handle=Image.create(36,36,false,Image.FORMAT_RGBA8)
+ for x in 36:
+  for y in 36:
+   if Vector2(x,y).distance_to(Vector2(17.5,17.5))<17: handle.set_pixel(x,y,GOLD)
+ var icon=ImageTexture.create_from_image(handle)
+ slider.add_theme_icon_override("grabber",icon)
+ slider.add_theme_icon_override("grabber_highlight",icon)
+ slider.min_value=l.min
+ slider.max_value=l.max
+ slider.step=1
+ slider.value=wager
+ var label="Relancer à" if g.price else "Miser"
+ var confirm=btn(label+"\n"+str(int(wager)),946,545,239,98,confirm_raise,true,26)
+ slider.value_changed.connect(func(v): wager=v;confirm.text=label+"\n"+str(int(v)))
+ for j in 4:
+  var v=[l.min,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
+  btn(["Min","½ pot","Pot","Tapis"][j],436+j*126,535,119,65,slider.set_value.bind(clamp(v,l.min,l.max)),false,24)
+
+func compact_chat():
+ panel(287,68,626,456,INK,GOLD)
+ var rows=state.chat.filter(func(m):return not int(m.i) in muted).slice(-6)
+ for j in rows.size():
+  var m=rows[j]
+  var who="" if m.i<0 else state.users[m.i].name+"   "
+  txt(who+m.text,299,79+43*j,600,42,22)
+ chat_entry=input(draft,298,343,456,76,160)
+ chat_entry.placeholder_text="Message"
+ chat_entry.text_submitted.connect(post)
+ btn("Envoyer",762,343,140,76,submit_chat,true,23)
+ for j in 3:
+  var emoji=["♥","☺","★"][j]
+  btn(emoji,300+j*115,434,105,73,post.bind(emoji),false,30)
+ btn("Masquer…",650,434,250,73,compact_mute,false,24)
+
+func compact_mute():
+ panel(287,68,626,456,INK,GOLD)
+ for j in state.users.size():
+  btn(("Afficher " if j in muted else "Masquer ")+state.users[j].name,294+308*(j%2),81+int(j/2)*87,302,78,toggle_mute.bind(j),false,20)
+
+func compact_lobby():
+ panel(8,6,1184,648)
+ txt(code,24,21,250,76,45,GOLD,true)
+ btn("Copier",283,19,170,77,copy_code,false,26)
+ txt("%d / 10 joueurs"%state.users.size(),466,20,325,76,28)
+ btn("Chat",804,19,172,77,toggle_drawer.bind("chat"),drawer=="chat",26)
+ btn("Quitter",992,19,172,77,home,false,26)
+ var ready=state.users.size()>=2
+ for j in state.users.size():
+  var u=state.users[j]
+  var x=136+232*(j%5)
+  var y=103+int(j/5)*211
+  actor(u.skin,x,y,113)
+  txt(("♦ " if j==state.host else "")+u.name,x-112,y+138,224,34,24)
+  txt(("Prêt" if u.ready else "En attente") if u.on else "Hors ligne",x-114,y+170,228,34,22,MINT if u.ready else DIM)
+  ready=ready and u.ready and u.on
+ btn("Annuler mon accord" if state.users[state.me].ready else "Je suis prêt",38,540,540,92,send.bind({"a":"ready"}),true,29)
+ if state.host==state.me:
+  var b=btn("Lancer le tournoi",622,540,540,92,send.bind({"a":"start"}),ready,29)
+  b.disabled=not ready
+ else: txt("L’hôte lance le tournoi",622,540,540,92,25)
+ if drawer=="chat": compact_chat()

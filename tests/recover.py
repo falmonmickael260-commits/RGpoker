@@ -22,7 +22,7 @@ with sync_playwright() as pw:
  p.route_web_socket('**/*',route)
  p.goto('http://127.0.0.1:8080')
  p.wait_for_timeout(6500)
- p.mouse.click(736,244)
+ p.mouse.click(735,182)
  def until(f,seconds=25):
   end=time.time()+seconds
   while not f():

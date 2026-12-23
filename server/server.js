@@ -9,15 +9,21 @@ const enabled=/^\d{8}$/.test(ownerKey)
 const signature=r=>crypto.createHmac('sha256',ownerKey).update(r.code+':'+r.users[0].key).digest('hex')
 const owned=r=>enabled&&r.host===0&&r.ownerProof===signature(r)
 const rooms=new Map(),peers=new Map(),rates=new Map()
+const LOBBY_RECONNECT_MS=10*60*1000
+const unreadableCodes=new Set()
 for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.test(x))){
- const r=JSON.parse(fs.readFileSync(dir+'/'+file))
+ let r
+ try{
+  r=JSON.parse(fs.readFileSync(dir+'/'+file))
+  if(!r||!Array.isArray(r.users)||!r.users.length||!r.users.every(u=>u&&typeof u.key==='string')||!Array.isArray(r.chat)||r.code+'.json'!==file)throw Error('Invalid room')
+ }catch(e){unreadableCodes.add(file.slice(0,-5));console.warn('Salon illisible, conservé sur disque:',file,e.message);continue}
  // Old rooms may finish their current tournament but cannot start another.
  if(!owned(r)&&!r.g)continue
  for(const u of r.users){u.off=Date.now();u.seat??=crypto.randomUUID()}
  rooms.set(r.code,r)
 }
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
-const online=u=>peers.has(u.key)
+const online=u=>peers.get(u.key)?.readyState===1
 function snapshot(r,i){
  const g=r.g, now=Date.now()
  const s={now,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
@@ -49,7 +55,7 @@ function sync(r){
 function code(){
  let c
  do c=String(crypto.randomInt(10000)).padStart(4,'0')
- while(rooms.has(c))
+ while(rooms.has(c)||unreadableCodes.has(c))
  return c
 }
 const httpd=http.createServer((req,res)=>{
@@ -119,6 +125,7 @@ wss.on('connection',(w,req)=>{
   if(peers.get(u.key)!==w)return
   if(r.g&&clearLegacyBreak(r.g,Date.now()))sync(r)
   const i=r.users.indexOf(u)
+  if(a==='state')return w.send(JSON.stringify({...snapshot(r,i),stateReply:true}))
   if(a==='ping'){
    // Always acknowledge the heartbeat, including when a blind update is due.
    const pong={pong:Date.now()}
@@ -168,7 +175,13 @@ wss.on('connection',(w,req)=>{
     r.chat=[];sync(r)
    }
    return w.close()
-  }else if(!r.g||r.g.id!==m.id||!act(r.g,i,m.seq,a,m.n))return error('Action refusée')
+  }else if(!r.g||r.g.id!==m.id||!act(r.g,i,m.seq,a,m.n)){
+   // A delayed or invalid bet must not leave the client on a stale turn.
+   // State and deadline are authoritative; never execute the same sequence twice.
+   if(r.g&&tick(r.g,Date.now()))sync(r)
+   w.send(JSON.stringify({...snapshot(r,i),stateReply:true}))
+   return error('Action refusée • table resynchronisée')
+  }
   sync(r)
  })
  w.on('close',()=>{
@@ -185,8 +198,8 @@ setInterval(()=>{
    continue
   }
   if(r.g&&tick(r.g,now))sync(r)
-  else if(!r.g&&r.users.some((x,i)=>i>0&&!online(x)&&now-(x.off||r.saved)>90000)){
-   r.users=r.users.filter((x,i)=>i===0||online(x)||now-(x.off||r.saved)<=90000)
+  else if(!r.g&&r.users.some((x,i)=>i>0&&!online(x)&&now-(x.off||r.saved)>LOBBY_RECONNECT_MS)){
+   r.users=r.users.filter((x,i)=>i===0||online(x)||now-(x.off||r.saved)<=LOBBY_RECONNECT_MS)
    r.chat=[];sync(r)
   }
  }

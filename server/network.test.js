@@ -5,6 +5,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',async t=>{
  const dir=fs.mkdtempSync('test-')
  const key=String(require('crypto').randomInt(10000000,100000000))
+ // A damaged saved room must not prevent other rooms from starting.
+ fs.writeFileSync(dir+'/0000.json','{broken')
  let child
  async function boot(){
  child=spawn(process.execPath,['server.js'],{env:{...process.env,OWNER_KEY:key,PORT:18977,DATA_DIR:dir}})
@@ -24,6 +26,8 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  }
  const c=[await connect({a:'create',ownerKey:key,name:'P0',skin:0})],code=c[0].s.code
  assert.match(code,/^\d{4}$/)
+ assert.notEqual(code,'0000')
+ assert.equal(fs.readFileSync(dir+'/0000.json','utf8'),'{broken')
  const extra=await connect({a:'join',code,name:'Invité',skin:5})
  const opts={a:'settings',buy:5000,first:1,locked:true}
  extra.put(opts);await wait(()=>extra.error)
@@ -70,6 +74,27 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  c[0].put({...pause,seq:c[0].s.g.seq})
  await wait(()=>c.every(w=>!w.s.g.paused))
  assert.ok(c[0].s.g.until>first.until)
+ // A stale action sends an authoritative state back, rather than leaving
+ // the player looking at the old turn. Repeated bets can never debit twice.
+ const turn=c[0].s.g.turn, bettor=c[turn],before=bettor.s.g
+ const raise={a:'raise',n:before.legal.min,id:before.id,seq:before.seq}
+ assert.ok(before.legal.raise)
+ bettor.error=null
+ bettor.put({...raise,seq:before.seq-1})
+ await wait(()=>bettor.error&&bettor.s.stateReply)
+ assert.equal(bettor.s.g.seq,before.seq)
+ assert.equal(bettor.s.g.turn,turn)
+ const oldStack=before.ps[turn].stack,oldBet=before.ps[turn].bet
+ bettor.error=null
+ bettor.put(raise)
+ bettor.put(raise)
+ await wait(()=>bettor.error&&bettor.s.stateReply&&c.every(w=>w.s.g.seq>before.seq))
+ assert.notEqual(bettor.s.g.turn,turn)
+ assert.equal(bettor.s.g.ps[turn].stack,oldStack-(raise.n-oldBet))
+ const snapshots=bettor.snapshots
+ bettor.put({a:'state'})
+ await wait(()=>bettor.snapshots>snapshots&&bettor.s.stateReply)
+ assert.equal(bettor.s.g.seq,before.seq+1)
  const cards=c.map((w,i)=>w.s.g.ps[i].cards)
  assert.equal(new Set(cards.flat()).size,20)
  c.forEach(w=>{assert.equal(w.s.g.ps.flatMap(p=>p.cards).length,2);assert.ok(!w.s.g.deck)})

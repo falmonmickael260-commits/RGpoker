@@ -61,6 +61,12 @@ var notice
 var music = AudioStreamPlayer.new()
 var current_seq = -1
 var wager = 0
+var pending_bet = {}
+var bet_sync_at = 0
+var bet_controls: Array[Control] = []
+var refresh_table_after_input = false
+var session_token = ""
+var session_code = ""
 var view = "home"
 var join_draft = ""
 var profile_return = "home"
@@ -99,7 +105,18 @@ func _ready():
  endpoint = cfg.get_value("p","url",endpoint)
  sound = cfg.get_value("p","sound",true)
  code = cfg.get_value("p","code","")
- var saved_token = cfg.get_value("p","token","")
+ session_token = str(cfg.get_value("p","token",""))
+ session_code = code
+ if OS.has_feature("web"):
+  # Keep the resume credentials in the current browser tab. IndexedDB
+  # writes may not reach disk before a mobile browser reloads or suspends.
+  var stored_session=JavaScriptBridge.eval("try { sessionStorage.getItem('rgpoker-session') || '' } catch (_) { '' }")
+  if stored_session is String and not stored_session.is_empty():
+   var saved_session=JSON.parse_string(stored_session)
+   if saved_session is Dictionary:
+    session_token=str(saved_session.get("token",""))
+    session_code=str(saved_session.get("code",""))
+ var saved_token = session_token
  add_child(music)
  theme_id=cfg.get_value("p","felt",0)
  backs=cfg.get_value("p","backs",0)
@@ -180,7 +197,7 @@ func txt(s,x,y,w,h,sz=20,col=IVORY,serif=false,parent=ui):
  l.add_theme_color_override("font_color",col)
  return l
 
-func btn(s,x,y,w,h,fn,primary=false,sz=20):
+func btn(s,x,y,w,h,fn,primary=false,sz=20,deferred=true):
  var b = put(Button.new(),x,y,w,h)
  b.text = s
  b.add_theme_font_override("font",SANS)
@@ -190,7 +207,7 @@ func btn(s,x,y,w,h,fn,primary=false,sz=20):
  b.add_theme_stylebox_override("pressed",box(Color("b59052"),GOLD))
  for k in ["font_color","font_hover_color","font_pressed_color"]:
   b.add_theme_color_override(k,INK if primary else IVORY)
- b.pressed.connect(fn,CONNECT_DEFERRED)
+ b.pressed.connect(fn,CONNECT_DEFERRED if deferred else 0)
  b.mouse_default_cursor_shape = CURSOR_POINTING_HAND
  return b
 
@@ -278,6 +295,8 @@ func reset():
   n.queue_free()
  network_label=null
  timer_fill=null
+ bet_controls.clear()
+ refresh_table_after_input=false
  clock_label = null
  action_time = null
  chat_entry = null
@@ -554,6 +573,7 @@ func toggle_sound(url):
  menu("settings")
 
 func join_room(s):
+ if authenticating: return
  if web_input and web_input_kind=="join":
   _web_text_changed([])
   s=join_draft
@@ -561,7 +581,7 @@ func join_room(s):
  if code.length()!=4:
   toast("Entre les quatre chiffres du salon")
   return
- token=cfg.get_value("p","token","") if code==cfg.get_value("p","code","") else ""
+ token=session_token if code==session_code else ""
  nick=nick.strip_edges()
  if not nick:
   open_profile("join")
@@ -576,6 +596,7 @@ func leave_owner():
  menu("home")
 
 func create_private(secret,field):
+ if authenticating: return
  if web_input and web_input_kind=="owner":
   _web_text_changed([])
   secret=owner_draft
@@ -611,8 +632,21 @@ func connect_room(a,secret=""):
  attempts+=1
  if ws.connect_to_url(endpoint)!=OK: toast("Connexion impossible")
 
-func send(m):
- if ws.get_ready_state()==WebSocketPeer.STATE_OPEN: ws.send_text(JSON.stringify(m))
+func send(m) -> bool:
+ if ws.get_ready_state()==WebSocketPeer.STATE_OPEN: return ws.send_text(JSON.stringify(m))==OK
+ return false
+
+func save_session():
+ session_token=token
+ session_code=code if token else ""
+ cfg.set_value("p","token",session_token)
+ cfg.set_value("p","code",session_code)
+ if OS.has_feature("web"):
+  # Store an explicit empty record on leave, so a stale IndexedDB copy
+  # cannot resurrect an intentionally closed session.
+  var value=JSON.stringify(JSON.stringify({"token":session_token,"code":session_code}))
+  JavaScriptBridge.eval("try { sessionStorage.setItem('rgpoker-session', "+value+") } catch (_) {}")
+ save()
 
 func home():
  drawer=""
@@ -621,8 +655,7 @@ func home():
  ws=WebSocketPeer.new()
  token=""
  code=""
- cfg.set_value("p","token","")
- cfg.set_value("p","code","")
+ save_session()
  pending={}
  authenticating=false
  request_sent=false
@@ -630,8 +663,9 @@ func home():
  attempts=0
  ping_ms=-1
  state={}
+ pending_bet={}
+ bet_sync_at=0
  muted=[]
- save()
  menu()
 
 func duration(ms):
@@ -646,7 +680,7 @@ func _process(_delta):
  # Drain queued traffic before deciding a connection is dead. Mobile browsers
  # suspend Godot's frame loop when the display locks or the app is backgrounded.
  if wakeup:
-  last_packet=now
+  last_packet=maxi(last_packet,now-CONNECTION_TIMEOUT+5000)
   ping_pending=false
   ping_ms=-1
   last_ping=0
@@ -655,6 +689,10 @@ func _process(_delta):
    if ws.send_text(JSON.stringify(pending))==OK:
     request_sent=true
     last_packet=now
+  var before=state
+  var render_needed=false
+  var received_state=false
+  var error_message=""
   while ws.get_available_packet_count():
    var msg=JSON.parse_string(ws.get_packet().get_string_from_utf8())
    if not msg is Dictionary: continue
@@ -668,7 +706,7 @@ func _process(_delta):
       state.now=msg.pong+int(ping_ms/2)
     continue
    if msg.has("error"):
-    toast(msg.error)
+    error_message=msg.error
     if msg.error in ["Session expirée","Table fermée","Accès retiré"]:
      home()
      toast(msg.error)
@@ -683,25 +721,52 @@ func _process(_delta):
    if msg.has("token"):
     token=msg.token
     code=msg.code
-    cfg.set_value("p","token",token)
-    cfg.set_value("p","code",code)
-    save()
+    save_session()
     continue
    if not msg.has("users"): continue
+   var was_authenticating=authenticating
    authenticating=false
    request_sent=false
    pending={}
    attempts=0
-   var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
-   if is_instance_valid(chat_entry): draft=chat_entry.text
-   if state.has("g")!=msg.has("g"): drawer=""
+   received_state=true
+   if pending_bet and (was_authenticating or msg.get("stateReply",false) or not msg.has("g") or msg.g.id!=pending_bet.id or msg.g.seq!=pending_bet.seq):
+    pending_bet={}
+    bet_sync_at=0
+   # Only compare visible fields. Clock and acknowledgement packets alone
+   # cannot change a seat, pot or turn and must not recreate the controls.
+   if was_authenticating or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
+    render_needed=true
    state=msg
    sync_time=now
-   if state.has("g"): table_view()
-   else: lobby()
-   if focused and is_instance_valid(chat_entry):
-    chat_entry.grab_focus()
-    chat_entry.caret_column=draft.length()
+  if received_state:
+   if render_needed:
+    var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
+    if is_instance_valid(chat_entry): draft=chat_entry.text
+    if before.has("g")!=state.has("g"): drawer=""
+    var same_turn=before.has("g") and state.has("g") and before.g.id==state.g.id and before.g.seq==state.g.seq
+    if state.has("g"):
+     if same_turn and view=="table" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+      refresh_table_after_input=true
+      update_bet_controls()
+     elif view!="final" or state.g.phase!="end" or state.g.id!=old_id: table_view()
+    else: lobby()
+    if focused and is_instance_valid(chat_entry):
+     chat_entry.grab_focus()
+     chat_entry.caret_column=draft.length()
+   else: update_bet_controls()
+  if error_message: toast(error_message)
+  # A tab can sleep while the server advances several hands. Explicitly
+  # recover the current turn on wake rather than relying on a blind change.
+  if wakeup and token and not authenticating: send({"a":"state"})
+ if refresh_table_after_input and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+  refresh_table_after_input=false
+  if state.has("g") and view=="table": table_view()
+ # A state request is ordered after the bet on the same WebSocket. It repairs
+ # an absent snapshot safely without ever repeating a financial/game action.
+ if pending_bet and now>=bet_sync_at and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
+  send({"a":"state"})
+  bet_sync_at=now+3000
  # An outstanding ping is never overwritten by another ping. A single slow
  # response must not be interpreted as a lost connection or a false RTT.
  if token and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
@@ -735,6 +800,7 @@ func _process(_delta):
    authenticating=false
    request_sent=false
    attempts=0
+ if authenticating or ws.get_ready_state()!=WebSocketPeer.STATE_OPEN: update_bet_controls()
  if is_instance_valid(network_label):
   var stale=ws.get_ready_state()!=WebSocketPeer.STATE_OPEN or now-last_packet>15000
   network_label.text="Hors ligne" if stale else ("%d ms"%ping_ms if ping_ms>=0 else "En ligne")
@@ -903,7 +969,7 @@ func table_view():
  reset()
  fresh=old_hand!=g.hand or old_id!=g.id
  var changed=current_seq!=g.seq or fresh
- var reveal=bool(g.result) and (not old_result or fresh)
+ var reveal=not g.result.is_empty() and (not old_result or fresh)
  if reveal and g.phase=="end": final_at=Time.get_ticks_msec()+4650
  if changed: warned=false
  if changed and g.legal:
@@ -917,7 +983,7 @@ func table_view():
  current_seq=g.seq
  old_id=g.id
  old_hand=g.hand
- old_result=bool(g.result)
+ old_result=not g.result.is_empty()
  if reveal: fx(2)
  elif fresh or old_board<g.board.size(): fx(0)
  elif changed: fx(1)
@@ -1030,8 +1096,39 @@ func seat(g,p,x,y,mine,changed,reveal,lit):
   if changed: fly(ch,Vector2(x-40,y+58))
 
 func move(a,n=0):
+ if not state.has("g"): return
  var g=state.g
  send({"a":a,"n":n,"seq":g.seq,"id":g.id})
+
+func bet_move(a,n,game_id,seq):
+ if authenticating or ws.get_ready_state()!=WebSocketPeer.STATE_OPEN: return
+ if not state.has("g") or pending_bet or authenticating: return
+ var g=state.g
+ if g.id!=game_id or g.seq!=seq or not g.legal or g.phase!="play": return
+ var l=g.legal
+ if a=="raise" and (not l.raise or n<l.min or n>l.max): return
+ if (a=="call" and not l.call) or (a=="check" and l.call): return
+ if not send({"a":a,"n":n,"seq":seq,"id":game_id}):
+  toast("Connexion interrompue, réessaie")
+  return
+ pending_bet={"id":game_id,"seq":seq}
+ bet_sync_at=Time.get_ticks_msec()+2500
+ update_bet_controls()
+
+func register_bet_control(control):
+ bet_controls.append(control)
+ if control is BaseButton: control.disabled=not pending_bet.is_empty() or authenticating or ws.get_ready_state()!=WebSocketPeer.STATE_OPEN
+ elif control is HSlider: control.editable=pending_bet.is_empty() and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN
+ return control
+
+func update_bet_controls():
+ for control in bet_controls:
+  if not is_instance_valid(control): continue
+  if control is BaseButton: control.disabled=not pending_bet.is_empty() or authenticating or ws.get_ready_state()!=WebSocketPeer.STATE_OPEN
+  elif control is HSlider: control.editable=pending_bet.is_empty() and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN
+
+func bet_button(label,x,y,w,h,fn,primary=false,sz=20):
+ return register_bet_control(btn(label,x,y,w,h,fn,primary,sz,false))
 
 func controls(g,total,changed):
  panel(22,753,1155,129)
@@ -1048,24 +1145,25 @@ func controls(g,total,changed):
   txt(s,38,765,1120,95,21,GOLD,true)
   return
  var l=g.legal
- btn("Se coucher",39,778,180,79,move.bind("fold"))
- btn("Suivre %d"%l.call if l.call else "Parole",231,778,205,79,move.bind("call" if l.call else "check"),true)
+ bet_button("Se coucher",39,778,180,79,bet_move.bind("fold",0,g.id,g.seq))
+ bet_button("Suivre %d"%l.call if l.call else "Parole",231,778,205,79,bet_move.bind("call" if l.call else "check",0,g.id,g.seq),true)
  if not l.raise: return
  if changed: wager=l.min
- var slider=put(HSlider.new(),467,829,424,32)
+ wager=clampi(int(wager),int(l.min),int(l.max))
+ var slider=register_bet_control(put(HSlider.new(),467,829,424,32))
  slider.min_value=l.min
  slider.max_value=l.max
  slider.step=1
  slider.value=wager
  var label="Relancer à " if g.price else "Miser "
- var confirm=btn(label+str(int(wager)),916,777,242,80,confirm_raise,true)
+ var confirm=bet_button(label+str(int(wager)),916,777,242,80,confirm_raise.bind(g.id,g.seq),true)
  slider.value_changed.connect(func(v): wager=v;confirm.text=label+str(int(v)))
  for j in 4:
   var v=[l.min,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
-  btn(["Min","½ pot","Pot","Tapis"][j],461+j*110,766,101,46,slider.set_value.bind(clamp(v,l.min,l.max)),false,18)
+  bet_button(["Min","½ pot","Pot","Tapis"][j],461+j*110,766,101,46,slider.set_value.bind(clamp(v,l.min,l.max)),false,18)
 
-func confirm_raise():
- move("raise",int(wager))
+func confirm_raise(game_id,seq):
+ bet_move("raise",int(wager),game_id,seq)
 
 func final_view():
  if not state.has("g") or state.g.phase!="end": return
@@ -1198,11 +1296,12 @@ func compact_controls(g,total,changed):
    s="   /   ".join(g.result.map(func(r):return g.ps[r.i].name+" +%d"%r.amount))
   txt(s,14,542,1170,100,24,GOLD,true)
   return
- btn("Se coucher",13,545,182,98,move.bind("fold"),false,25)
- btn("Suivre %d"%l.call if l.call else "Parole",202,545,223,98,move.bind("call" if l.call else "check"),true,25)
+ bet_button("Se coucher",13,545,182,98,bet_move.bind("fold",0,g.id,g.seq),false,25)
+ bet_button("Suivre %d"%l.call if l.call else "Parole",202,545,223,98,bet_move.bind("call" if l.call else "check",0,g.id,g.seq),true,25)
  if not l.raise: return
  if changed: wager=l.min
- var slider=put(HSlider.new(),447,604,475,48)
+ wager=clampi(int(wager),int(l.min),int(l.max))
+ var slider=register_bet_control(put(HSlider.new(),447,604,475,48))
  var rail=box(Color("415657"),Color.TRANSPARENT,6)
  rail.content_margin_top=6
  rail.content_margin_bottom=6
@@ -1219,11 +1318,11 @@ func compact_controls(g,total,changed):
  slider.step=1
  slider.value=wager
  var label="Relancer à" if g.price else "Miser"
- var confirm=btn(label+"\n"+str(int(wager)),946,545,239,98,confirm_raise,true,26)
+ var confirm=bet_button(label+"\n"+str(int(wager)),946,545,239,98,confirm_raise.bind(g.id,g.seq),true,26)
  slider.value_changed.connect(func(v): wager=v;confirm.text=label+"\n"+str(int(v)))
  for j in 4:
   var v=[l.min,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
-  btn(["Min","½ pot","Pot","Tapis"][j],436+j*126,535,119,65,slider.set_value.bind(clamp(v,l.min,l.max)),false,24)
+  bet_button(["Min","½ pot","Pot","Tapis"][j],436+j*126,535,119,65,slider.set_value.bind(clamp(v,l.min,l.max)),false,24)
 
 func compact_chat():
  panel(287,68,626,456,INK,GOLD)

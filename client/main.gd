@@ -10,7 +10,22 @@ const SANS = preload("res://art/DejaVuSans.ttf")
 const CAST = preload("res://art/players.png")
 const TABLE = preload("res://art/table.png")
 const HALL = preload("res://art/lounge.png")
-const SOUNDS = [preload("res://art/deal.wav"),preload("res://art/chip.wav"),preload("res://art/win.wav"),preload("res://art/room.wav")]
+const SOUNDS = [preload("res://art/cards.ogg"),preload("res://art/chips.ogg"),preload("res://art/win.wav"),preload("res://art/lounge.ogg"),preload("res://art/bell.ogg")]
+const CHIPS=preload("res://chips.gd")
+var ping_ms=-1
+var network_label
+var theme_id=0
+var backs=0
+const FELT=preload("res://felt.gdshader")
+const FABRICS=["Émeraude","Saphir","Bordeaux"]
+const BACKS=["Rubis","Nuit","Jade"]
+var haptics=true
+var ambient=0.25
+var selected_guest=""
+var warned=false
+var timer_fill
+var show_index=0
+var final_at=0
 var compact=false
 var drawer=""
 var logical=Vector2(1600,900)
@@ -41,7 +56,7 @@ var music = AudioStreamPlayer.new()
 var current_seq = -1
 var wager = 0
 var view = "home"
-var selected = 0
+
 var last_chat = ""
 var old_hand = -1
 var old_board = 0
@@ -65,6 +80,11 @@ func _ready():
  code = cfg.get_value("p","code","")
  var saved_token = cfg.get_value("p","token","")
  add_child(music)
+ theme_id=cfg.get_value("p","felt",0)
+ backs=cfg.get_value("p","backs",0)
+ haptics=cfg.get_value("p","haptics",true)
+ ambient=cfg.get_value("p","ambient",0.25)
+ music.volume_db=linear_to_db(ambient)
  music.stream = SOUNDS[3]
  music.finished.connect(func(): music.play())
  if sound: music.play()
@@ -77,6 +97,10 @@ func _ready():
 func save():
  for pair in [["nick",nick],["skin",skin],["quality",quality],["url",endpoint],["sound",sound]]:
   cfg.set_value("p",pair[0],pair[1])
+ cfg.set_value("p","felt",theme_id)
+ cfg.set_value("p","backs",backs)
+ cfg.set_value("p","haptics",haptics)
+ cfg.set_value("p","ambient",ambient)
  cfg.save("user://royale.cfg")
  Engine.max_fps = 30 if quality == 0 else 60
 
@@ -84,6 +108,7 @@ func fx(k):
  if not sound: return
  var player = AudioStreamPlayer.new()
  add_child(player)
+ player.volume_db=-9 if k==4 else -4
  player.stream = SOUNDS[k]
  player.finished.connect(player.queue_free)
  player.play()
@@ -130,7 +155,7 @@ func btn(s,x,y,w,h,fn,primary=false,sz=20):
  b.add_theme_stylebox_override("pressed",box(Color("b59052"),GOLD))
  for k in ["font_color","font_hover_color","font_pressed_color"]:
   b.add_theme_color_override(k,INK if primary else IVORY)
- b.pressed.connect(fn)
+ b.pressed.connect(fn,CONNECT_DEFERRED)
  b.mouse_default_cursor_shape = CURSOR_POINTING_HAND
  return b
 
@@ -147,6 +172,11 @@ func pic(t,x,y,w,h):
  var p = put(TextureRect.new(),x,y,w,h)
  p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
  p.texture = t
+ if t==TABLE and theme_id:
+  var fabric=ShaderMaterial.new()
+  fabric.shader=FELT
+  fabric.set_shader_parameter("dye",Color("305694") if theme_id==1 else Color("91304a"))
+  p.material=fabric
  return p
 
 func actor(k,x,y,w):
@@ -198,6 +228,8 @@ func reset():
  for n in ui.get_children():
   ui.remove_child(n)
   n.queue_free()
+ network_label=null
+ timer_fill=null
  clock_label = null
  action_time = null
  chat_entry = null
@@ -241,11 +273,13 @@ func menu(page="home"):
   btn("Rejoindre",322,358,556,91,func(): join_room(entry.text),true,30)
   btn(nick+"   ·   Modifier le profil",322,483,556,80,menu.bind("profile"),false,25)
   return
+
  if page=="home" and compact:
   compact_home()
   return
  if page=="home":
   pic(TABLE,-248,276,1290,645)
+  btn("Plein écran",269,644,260,65,fullscreen,false,22)
   txt("♦",0,46,810,68,58,GOLD)
   txt("R O Y A L E",0,112,810,104,86,GOLD,true)
   txt("T E X A S   H O L D ’ E M     /     N O   L I M I T",0,223,810,40,20)
@@ -253,7 +287,7 @@ func menu(page="home"):
   txt("SALON PRIVÉ",1000,117,478,54,31,GOLD,true)
   actor(skin,1160,190,126)
   txt(nick,1170,223,275,44,28)
-  txt("10 000 jetons",1170,271,275,32,18,DIM)
+  txt("Tournoi privé",1170,271,275,32,18,DIM)
   btn("Créer un salon",1030,374,418,70,menu.bind("owner"),true,24)
   for j in range(4):
    btn(["Rejoindre un salon","Personnaliser mon personnage","Paramètres","Règles du poker"][j],1030,462+73*j,418,58,menu.bind(["join","profile","settings","rules"][j]))
@@ -285,9 +319,13 @@ func menu(page="home"):
   var url = input(endpoint,380,270,840,64,240)
   btn("Sons   ·   "+("Oui" if sound else "Non"),380,412,396,65,func(): toggle_sound(url.text))
   btn("Graphismes   ·   "+["Faibles","Moyens","Élevés"][quality],824,412,396,65,func(): cycle_quality(url.text))
-  btn("Enregistrer",570,620,460,68,func(): set_url(url.text),true)
+  btn("Vibrer   ·   "+("Oui" if haptics else "Non"),380,511,396,70,toggle_vibration.bind(url))
+  btn("Ambiance   ·   %d %%"%(ambient*100),824,511,396,70,cycle_ambient.bind(url))
+  btn("Tapis   ·   "+FABRICS[theme_id],380,605,396,70,customize.bind(true,url),false,21)
+  btn("Dos   ·   "+BACKS[backs],824,605,396,70,customize.bind(false,url),false,21)
+  btn("Enregistrer",570,722,460,68,func(): set_url(url.text),true)
  else:
-  var lines = ["Chaque joueur commence avec 10 000 jetons. Aucun rachat.","Les blindes commencent à 10 / 20 et augmentent toutes les 7 minutes.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
+  var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Les blindes augmentent toutes les 7 minutes, dès la main suivante.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
 func choose(j):
@@ -299,6 +337,12 @@ func validate_profile():
  if not nick: nick="Alex"
  save()
  menu()
+
+func customize(felt,url):
+ endpoint=url.text
+ if felt: theme_id=(theme_id+1)%3
+ else: backs=(backs+1)%3
+ menu("settings")
 
 func set_url(url):
  if not(url.begins_with("wss://") or url.begins_with("ws://")):
@@ -378,7 +422,7 @@ func _process(_delta):
   ws.close()
   ws=WebSocketPeer.new()
   retry=now
- if token and now-last_ping>5000 and not pending:
+ if token and now-last_ping>5000 and not pending and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
   last_ping=now
   send({"a":"ping","level":state.g.levelNow if state.has("g") else -1})
  if ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
@@ -391,13 +435,14 @@ func _process(_delta):
    last_packet=now
    attempts=0
    if msg.has("pong"):
+    ping_ms=now-last_ping
     if state:
      sync_time=now
-     state.now=msg.pong
+     state.now=msg.pong+int(ping_ms/2)
     continue
    if msg.has("error"):
     toast(msg.error)
-    if msg.error in ["Session expirée","Table fermée"]: home();toast(msg.error)
+    if msg.error in ["Session expirée","Table fermée","Accès retiré"]: home();toast(msg.error)
     continue
    if msg.has("token"):
     token=msg.token
@@ -408,6 +453,7 @@ func _process(_delta):
     continue
    var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
    if is_instance_valid(chat_entry): draft=chat_entry.text
+   if state.has("g")!=msg.has("g"): drawer=""
    state=msg
    sync_time=now
    if state.has("g"): table_view()
@@ -426,13 +472,25 @@ func _process(_delta):
   elif pending:
    toast("Serveur indisponible")
    pending={}
+ if is_instance_valid(network_label):
+  var stale=ws.get_ready_state()!=WebSocketPeer.STATE_OPEN or now-last_packet>9000
+  network_label.text="Hors ligne" if stale else ("%d ms"%ping_ms if ping_ms>=0 else "En ligne")
+  network_label.add_theme_color_override("font_color",Color("ff8977") if stale else (GOLD if ping_ms>300 else MINT))
  if is_instance_valid(clock_label) and state.has("g"):
   var g=state.g
-  var t=state.now+now-sync_time
+  var t=g.get("paused",state.now+now-sync_time)
   var wait_ms=g.change-t
   clock_label.text="Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"]
   if is_instance_valid(action_time):
-   action_time.text=duration(g.until-t)
+   var remains=g.until-t
+   action_time.text=duration(remains)
+   if is_instance_valid(timer_fill):
+    timer_fill.scale.x=clampf(remains/30000.0,0,1)
+    if remains<5500: timer_fill.modulate=Color("ff6548")
+   if g.legal and remains<5100 and remains>0 and not warned:
+    warned=true
+    fx(4)
+    buzz(160)
 
 func lobby():
  view="lobby"
@@ -440,13 +498,14 @@ func lobby():
  if compact:
   compact_lobby()
   return
+ fullscreen_button(1245,28)
  txt("R O Y A L E",30,20,300,65,35,GOLD,true)
  btn("Quitter",1380,28,170,54,home)
  panel(50,108,1130,734)
  txt("VOTRE CODE",100,128,250,42,18,DIM)
  txt(code,100,175,250,54,39,GOLD,true)
  btn("Copier",370,158,150,58,copy_code)
- txt("%d / 10 participants"%state.users.size(),681,157,414,60,28)
+ lobby_tools(555,151,572,73)
  var ready=state.users.size()>=2
  for i in state.users.size():
   var u=state.users[i]
@@ -462,6 +521,7 @@ func lobby():
   b.disabled=not ready
  else: txt("L’hôte lance le tournoi",640,733,420,71)
  chat(110)
+ if drawer=="manage": manage()
 
 func copy_code():
  if OS.has_feature("web"):
@@ -540,7 +600,17 @@ func fly(p,origin,delay=0.0):
 
 func card(c,x,y,w,lit,delay=-1.0):
  var h=w*1.41
- var p=panel(x,y,w,h,Color("fffaf0") if c else Color("662132"),GOLD if lit or not c else IVORY,6)
+ var p=panel(x,y,w,h,Color("fffaf0") if c else [Color("662132"),Color("142f60"),Color("14624d")][backs],GOLD if lit or not c else IVORY,6)
+ if w>=35 and quality>0 and not lit:
+  var shade=p.get_theme_stylebox("panel").duplicate()
+  shade.shadow_color=Color("00000080")
+  shade.shadow_offset=Vector2(1,3)
+  shade.shadow_size=3
+  p.add_theme_stylebox_override("panel",shade)
+ if c and delay>=0 and quality==2:
+  p.pivot_offset=Vector2(w/2,h/2)
+  p.scale.x=.08
+  p.create_tween().tween_property(p,"scale:x",1,.18).set_delay(delay+.18)
  if lit:
   var s=p.get_theme_stylebox("panel").duplicate()
   s.shadow_color=GOLD
@@ -555,28 +625,36 @@ func card(c,x,y,w,lit,delay=-1.0):
  if delay>=0: fly(p,Vector2(571,207),delay)
  return p
 
-func chip(x,y):
- var p=panel(x,y,25,25,Color("ad2430"),IVORY,13)
- txt("◉",0,-1,25,26,19,IVORY,false,p)
+func chip(x,y,amount=10):
+ var p=put(CHIPS.new(),x,y,25,25)
+ p.amount=amount
+ p.tint=Color("2067a3") if amount>=1000 else (Color("338168") if amount>=100 else Color("b82e40"))
  return p
 
 func table_view():
  var g=state.g
- if g.phase=="end" and old_result:
+ if g.phase=="end" and g.id==old_id and old_result and Time.get_ticks_msec()>=final_at:
   final_view()
   return
  view="table"
  reset()
  fresh=old_hand!=g.hand or old_id!=g.id
  var changed=current_seq!=g.seq or fresh
- var reveal=g.phase!="play" and not old_result
+ var reveal=bool(g.result) and (not old_result or fresh)
+ if reveal and g.phase=="end": final_at=Time.get_ticks_msec()+4650
+ if changed: warned=false
+ if changed and g.legal:
+  drawer=""
+  buzz(80)
+  fx(4)
+ if fresh: show_index=0
  if fresh:
   old_board=0
   previous=[]
  current_seq=g.seq
  old_id=g.id
  old_hand=g.hand
- old_result=g.phase!="play"
+ old_result=bool(g.result)
  if reveal: fx(2)
  elif fresh or old_board<g.board.size(): fx(0)
  elif changed: fx(1)
@@ -587,7 +665,9 @@ func table_view():
  txt("R O Y A L E",25,12,225,56,26,GOLD,true)
  txt("Main %d   •   %d en jeu"%[g.hand,g.ps.filter(func(p):return p.stack+p.total>0).size()],243,14,285,53,19)
  clock_label=txt("",545,14,625,52,21,GOLD)
- txt(("Spectateur  ·  %de"%g.ps[state.me].place) if g.ps[state.me].place else "Tournoi privé",1190,15,374,51,21,MINT)
+ network_label=txt("",1183,14,115,52,18,MINT)
+ btn("Tournoi",1302,14,164,52,toggle_drawer.bind("stats"),drawer in ["stats","history","log"],20)
+ fullscreen_button(1480,14)
  var tbl=pic(TABLE,37,84,1120,629)
  if fresh and quality==2:
   var t=tbl.create_tween()
@@ -626,13 +706,14 @@ func table_view():
   seat(g,p,xy[0],xy[1],j==0,changed,reveal,lit)
  previous=g.ps.duplicate(true)
  controls(g,total,changed)
+ table_extras(g,total)
  if g.phase=="end":
   var tw=ui.get_child(0).create_tween()
-  tw.tween_interval(3)
+  tw.tween_interval(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
   tw.tween_callback(final_view)
 
 func seat(g,p,x,y,mine,changed,reveal,lit):
- var active=g.turn==p.i
+ var active=g.turn==p.i and not g.has("paused")
  var winner=g.result.any(func(r): return r.i==p.i)
  var on=state.users[p.i].on
  var w=115 if mine else 101
@@ -673,13 +754,16 @@ func seat(g,p,x,y,mine,changed,reveal,lit):
  txt(p.name+" "+role,x-103,y+111,206,27,16,GOLD if active else IVORY)
  txt("%d   •   %d mis"%[p.stack,p.bet],x-103,y+137,206,25,16,MINT)
  var status=p.status if on else "Hors ligne"
+ if g.has("equity") and not p.fold:
+  status=("≈ " if not g.board else "")+("%.1f %%"%g.equity[str(int(p.i))])
  if p.place>1: status="%de · Éliminé"%p.place
  if active:
+  timer_fill=panel(x-100,y+187,200,4,IVORY,Color.TRANSPARENT,2)
   action_time=txt("",x-101,y+160,78,27,17,GOLD)
   status="À jouer" if on else "Hors ligne"
  txt(status,x-27 if active else x-103,y+160,132 if active else 206,27,16,GOLD if active or winner or status=="Tapis" else DIM)
  if p.bet:
-  var ch=chip(x-105,y+86)
+  var ch=chip(x-105,y+86,p.bet)
   if changed: fly(ch,Vector2(x-40,y+58))
 
 func move(a,n=0):
@@ -690,6 +774,8 @@ func controls(g,total,changed):
  panel(22,753,1155,129)
  if not g.legal:
   var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
+  if g.phase=="runout": s=equity_message(g)
+  if g.has("paused"): s="Tournoi en pause"
   if g.result:
    var results=[]
    for r in g.result: results.append(g.ps[r.i].name+" +%d · "%r.amount+r.name)
@@ -718,6 +804,7 @@ func confirm_raise():
 
 func final_view():
  if not state.has("g") or state.g.phase!="end": return
+ drawer=""
  view="final"
  reset()
  var ranking=state.g.ps.duplicate()
@@ -725,6 +812,7 @@ func final_view():
  var win=ranking[0]
  txt("♛",60,95,463,140,110,GOLD)
  var champ=actor(win.skin,290,244,336)
+ if quality: celebration()
  fly(champ,Vector2(120,890))
  txt(win.name,22,678,550,72,48,GOLD,true)
  txt("VAINQUEUR DU TOURNOI",20,758,550,48,22)
@@ -739,6 +827,7 @@ func final_view():
 
 func compact_home():
  pic(TABLE,-198,167,988,494)
+ btn("Plein écran",171,414,270,77,fullscreen,false,26)
  txt("R O Y A L E",0,17,605,91,67,GOLD,true)
  txt("TEXAS HOLD’EM    •    NO LIMIT",0,107,605,48,24)
  panel(640,19,532,621)
@@ -757,9 +846,10 @@ func compact_table(g,changed,reveal):
  if changed and g.turn==state.me: drawer=""
  pic(TABLE,55,43,1090,522)
  panel(6,2,1188,60)
- txt("Main %d  ·  %d en jeu"%[g.hand,g.ps.filter(func(p):return p.stack+p.total>0).size()],10,4,270,55,23)
+ txt("Main %d"%g.hand,7,4,144,55,22)
+ network_label=txt("",151,4,132,55,21,MINT)
  clock_label=txt("",278,4,617,55,23,GOLD)
- btn("Journal",905,3,155,57,toggle_drawer.bind("log"),drawer=="log",23)
+ btn("Tournoi",905,3,155,57,toggle_drawer.bind("stats"),drawer in ["stats","history","log"],23)
  btn("Chat",1066,3,126,57,toggle_drawer.bind("chat"),drawer=="chat",23)
  var total=0
  var lit=[]
@@ -782,25 +872,26 @@ func compact_table(g,changed,reveal):
   compact_seat(g,g.ps[i],xy[0],xy[1],j==0,reveal,lit)
  previous=g.ps.duplicate(true)
  compact_controls(g,total,changed)
- if drawer=="log":
-  panel(274,71,652,460,INK,GOLD)
-  var lines=g.log.slice(-10)
-  for j in lines.size(): txt(lines[j],280,84+j*43,640,42,24)
- elif drawer=="chat":
+ table_extras(g,total)
+ if drawer=="chat":
   compact_chat()
  if g.phase=="end":
   var tw=ui.get_child(0).create_tween()
-  tw.tween_interval(3)
+  tw.tween_interval(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
   tw.tween_callback(final_view)
 
 func compact_seat(g,p,x,y,mine,reveal,lit):
- var active=g.turn==p.i
+ var active=g.turn==p.i and not g.has("paused")
  var winner=g.result.any(func(r):return r.i==p.i)
  var on=state.users[p.i].on
  var w=338 if mine else 260
  var left=x-w/2
  panel(left,y,w,106,Color("164a3e") if active else Color("08171cf5"),GOLD if active or winner else Color("736044"))
  var face=actor(p.skin,left+42,y+1,80)
+ if quality and (winner or (previous and previous[p.i].bet!=p.bet)):
+  face.pivot_offset=Vector2(40,100)
+  face.rotation=-.09 if winner else .075
+  face.create_tween().tween_property(face,"rotation",0,.45).set_trans(Tween.TRANS_SINE)
  if p.fold: face.modulate=Color("85878c")
  var role=("D " if g.d==p.i else "")+("PB" if g.sbSeat==p.i else ("GB" if g.bbSeat==p.i else ""))
  var tx=left+82
@@ -808,9 +899,13 @@ func compact_seat(g,p,x,y,mine,reveal,lit):
  txt(p.name,tx,y+1,tw,27,21,GOLD if active else IVORY)
  txt("%d  ·  %d"%[p.stack,p.bet],tx,y+27,tw,26,20,MINT)
  var status=p.status if on else "Absent"
+ if g.has("equity") and not p.fold:
+  status=("≈ " if not g.board else "")+("%.1f %%"%g.equity[str(int(p.i))])
  if p.place>1: status="%de"%p.place
  txt(role,tx,y+54,tw,23,18,GOLD)
- if active: action_time=txt("",tx,y+76,tw,28,23,GOLD)
+ if active:
+  timer_fill=panel(left+8,y+102,w-16,4,IVORY,Color.TRANSPARENT,2)
+  action_time=txt("",tx,y+76,tw,28,23,GOLD)
  else: txt(status,tx,y+76,tw,28,20,GOLD if winner or status=="Tapis" else DIM)
  if p.initial and (not p.fold or mine):
   var cw=47 if mine else (35 if p.cards else 20)
@@ -829,10 +924,12 @@ func compact_controls(g,total,changed):
  panel(5,530,1190,127)
  if not g.legal:
   var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
+  if g.phase=="runout": s=equity_message(g)
+  if g.has("paused"): s="Tournoi en pause"
   if g.ps[state.me].place>1: s="Spectateur   •   "+s
   if g.result:
    s="   /   ".join(g.result.map(func(r):return g.ps[r.i].name+" +%d"%r.amount))
-  txt(s,14,542,1170,100,29,GOLD,true)
+  txt(s,14,542,1170,100,24,GOLD,true)
   return
  btn("Se coucher",13,545,182,98,move.bind("fold"),false,25)
  btn("Suivre %d"%l.call if l.call else "Parole",202,545,223,98,move.bind("call" if l.call else "check"),true,25)
@@ -886,7 +983,7 @@ func compact_lobby():
  panel(8,6,1184,648)
  txt(code,24,21,250,76,45,GOLD,true)
  btn("Copier",283,19,170,77,copy_code,false,26)
- txt("%d / 10 joueurs"%state.users.size(),466,20,325,76,28)
+ lobby_tools(465,19,325,77)
  btn("Chat",804,19,172,77,toggle_drawer.bind("chat"),drawer=="chat",26)
  btn("Quitter",992,19,172,77,home,false,26)
  var ready=state.users.size()>=2
@@ -904,3 +1001,178 @@ func compact_lobby():
   b.disabled=not ready
  else: txt("L’hôte lance le tournoi",622,540,540,92,25)
  if drawer=="chat": compact_chat()
+ if drawer=="manage": manage()
+
+func fullscreen_button(x,y):
+ btn("Écran",x,y,88,54,fullscreen,false,18)
+
+func fullscreen():
+ if OS.has_feature("web"):
+  JavaScriptBridge.eval("""if(document.fullscreenElement){document.exitFullscreen()}else if(document.documentElement.requestFullscreen){document.documentElement.requestFullscreen().catch(()=>{})}""")
+ else:
+  var full=DisplayServer.window_get_mode()==DisplayServer.WINDOW_MODE_FULLSCREEN
+  DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+func buzz(ms):
+ if not haptics: return
+ if OS.has_feature("web"):
+  JavaScriptBridge.eval("if(navigator.vibrate && document.visibilityState==='visible')navigator.vibrate(%d)"%ms)
+ elif OS.has_feature("mobile"): Input.vibrate_handheld(ms)
+
+func toggle_vibration(url):
+ endpoint=url.text
+ haptics=not haptics
+ buzz(65)
+ menu("settings")
+
+func cycle_ambient(url):
+ endpoint=url.text
+ ambient=fmod(ambient+.25,1.25)
+ music.volume_db=linear_to_db(ambient)
+ menu("settings")
+
+func lobby_tools(x,y,w,h):
+ var small=[10,20,30,50][int(state.get("first",0))]
+ var caption="%d jetons   ·   %d/%d"%[state.get("buy",10000),small,2*small]
+ var title="Entrées fermées" if state.get("locked",false) else "%d / 10 joueurs"%state.users.size()
+ if state.me==state.host:
+  btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + "%d / 10"%state.users.size()+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
+ else:
+  txt(title+"\n"+caption,x,y,w,h,21,GOLD)
+
+func configure(buy,first,locked):
+ send({"a":"settings","buy":buy,"first":first,"locked":locked})
+
+func manage():
+ if state.me!=state.host: return
+ var x=logical.x/2-523
+ var y=logical.y/2-290
+ var shield=panel(0,0,logical.x,logical.y,Color("000910c8"))
+ shield.mouse_filter=Control.MOUSE_FILTER_STOP
+ panel(x,y,1046,580,INK,GOLD)
+ txt("Réglages du tournoi",x+22,y+12,670,77,34,GOLD,true)
+ btn("Fermer",x+823,y+13,200,72,toggle_drawer.bind("manage"),true,24)
+ txt("Capital de départ",x+20,y+94,465,40,22,DIM)
+ txt("Blindes initiales",x+533,y+94,476,40,22,DIM)
+ for j in 3:
+  var amount=[5000,10000,20000][j]
+  var first=[0,1,3][j]
+  btn(str(amount),x+21+j*161,y+140,152,70,configure.bind(amount,state.first,state.locked),amount==state.buy,23)
+  btn(["10 / 20","20 / 40","50 / 100"][j],x+541+j*161,y+140,152,70,configure.bind(state.buy,first,state.locked),state.first==first,22)
+ btn("Ouvrir les entrées" if state.locked else "Verrouiller les entrées",x+22,y+228,438,73,configure.bind(state.buy,state.first,not state.locked),state.locked,24)
+ txt("Modifier les mises annule les accords.",x+470,y+226,550,74,21,DIM)
+ if selected_guest!="":
+  var users=state.users.filter(func(u):return u.seat==selected_guest)
+  if users:
+   txt("Retirer "+users[0].name+" et verrouiller les entrées ?",x+30,y+323,986,78,26)
+   btn("Annuler",x+125,y+427,350,85,select_guest.bind(""),false,24)
+   btn("Retirer",x+565,y+427,350,85,remove_guest,true,24)
+   return
+ txt("Sélectionne un invité pour le retirer avant le départ",x+20,y+306,1006,47,21,GOLD)
+ for j in state.users.size()-1:
+  var guest=state.users[j+1]
+  btn(guest.name,x+22+j%3*336,y+355+int(j/3)*72,328,66,select_guest.bind(guest.seat),false,23)
+
+func select_guest(id):
+ selected_guest=id
+ redraw()
+
+func remove_guest():
+ send({"a":"remove","seat":selected_guest})
+ selected_guest=""
+
+func equity_message(g):
+ if not g.board: return "Tapis   •   Équité estimée du pot principal"
+ return "Tapis   •   Équité du pot principal   ·   égalités incluses"
+
+func table_extras(g,total):
+ var mid=600
+ var small=compact
+ if total>0:
+  var pos=Vector2(365,237) if small else Vector2(456,365)
+  for j in mini(3,1+int(total/500)):
+   chip(pos.x-23*j,pos.y,total/(j+1))
+ var label=""
+ if g.phase=="play" and g.get("current"):
+  label="Ma main   ·   "+g.current.name
+ elif g.phase=="play" and g.ps[state.me].fold:
+  label="Spectateur" if g.ps[state.me].place else "Main couchée"
+ elif g.phase=="play":
+  label="Préflop"
+ if label and not (g.pots.size()>1 and g.ps.any(func(q):return not q.stack and q.total) and small):
+  var y=382 if small else 520
+  panel(mid-184,y,368,33,Color("061414e9"),Color("496e59"),14)
+  txt(label,mid-185,y,370,33,21 if small else 19,MINT)
+ if g.phase=="runout" and quality:
+  var strip=panel(382,211 if small else 351,436,3,GOLD,Color.TRANSPARENT,1)
+  strip.create_tween().tween_property(strip,"scale:x",0,maxf(.05,(g.until-state.now)/1000.0))
+ if g.has("paused"):
+  panel(361,274 if small else 405,478,99,INK,GOLD)
+  if state.me==state.host:
+   btn("Reprendre le tournoi",378,286 if small else 417,444,75,request_pause,true,25)
+  else: txt("Tournoi en pause",361,274 if small else 405,478,99,27,GOLD,true)
+ if drawer in ["stats","history","log"]: tournament_panel(g)
+
+func request_pause():
+ drawer=""
+ move("pause")
+
+func tournament_panel(g):
+ var x=144 if compact else 139
+ var y=68 if compact else 157
+ panel(x,y,916,456,Color("071617fc"),GOLD)
+ for j in 3:
+  var key=["stats","history","log"][j]
+  btn(["Classement","Mains","Journal"][j],x+13+j*191,y+11,182,59,toggle_tab.bind(key),drawer==key,22)
+ if state.me==state.host and g.phase!="end":
+  btn("Reprise" if g.has("paused") else "Pause",x+590,y+11,173,59,request_pause,g.has("paused"),22)
+ btn("×",x+816,y+11,85,59,toggle_tab.bind(""),false,32)
+ if drawer=="stats":
+  var order=g.ps.duplicate()
+  order.sort_custom(func(a,b):
+   if a.place or b.place: return (a.place if a.place else 0)<(b.place if b.place else 0)
+   return a.stack+a.bet>b.stack+b.bet)
+  var rows=[["Rang","Pseudo","Tapis","Mise","Victoires"]]
+  for j in order.size():
+   var p=order[j]
+   rows.append([int(p.place) if p.place else j+1,p.name,int(p.stack),int(p.bet),int(p.won)])
+  for j in rows.size():
+   for k in 5:
+    txt(rows[j][k],x+[16,117,409,585,723][k],y+75+j*33,[93,280,166,135,174][k],33,21,GOLD if not j else (MINT if order[j-1].i==state.me else IVORY))
+ elif drawer=="log":
+  var lines=g.log.slice(-10)
+  for j in lines.size(): txt(lines[j],x+12,y+78+j*36,892,36,22)
+ else:
+  var history=g.get("history",[])
+  if not history:
+   txt("La première main est en cours.",x+10,y+179,896,74,26,DIM)
+   return
+  show_index=clampi(show_index,0,history.size()-1)
+  var item=history[show_index]
+  btn("‹",x+21,y+93,103,71,history_step.bind(1),false,35)
+  btn("›",x+790,y+93,103,71,history_step.bind(-1),false,35)
+  txt("Main %d"%item.hand,x+128,y+78,656,39,23,GOLD)
+  for j in item.board.size(): card(item.board[j],x+281+j*73,y+122,60,false)
+  var list=put(ScrollContainer.new(),x+30,y+223,856,213)
+  var entries=VBoxContainer.new()
+  list.add_child(entries)
+  for r in item.results:
+   var entry=txt("%s   +%d   ·   %s"%[g.ps[r.i].name,r.amount,r.name],0,0,811,44,23,IVORY,false,entries)
+   entry.custom_minimum_size=Vector2(811,44)
+
+func history_step(delta):
+ show_index+=delta
+ redraw()
+
+func toggle_tab(key):
+ drawer=key
+ redraw()
+
+func celebration():
+ for j in (38 if quality==2 else 14):
+  var gleam=txt("♦",randf_range(19,547),-52,34,43,randi_range(13,30),GOLD)
+  var t=gleam.create_tween().set_parallel()
+  var d=randf_range(.1,1.8)
+  t.tween_property(gleam,"position:y",925,randf_range(2.2,4.2)).set_delay(d)
+  t.tween_property(gleam,"rotation",randf_range(2,7),3).set_delay(d)
+  t.tween_property(gleam,"modulate:a",0,2.4).set_delay(d+.3)

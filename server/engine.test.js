@@ -41,7 +41,7 @@ for(let n=2;n<=10;n++)test('tournoi '+n,()=>{
  const g=make(n)
  for(let k=0;k<2000&&g.phase!=='end';k++){
  a.equal(g.ps.reduce((s,p)=>s+p.stack+p.total,0),10000*n)
- if(g.phase==='pause'){tick(g,g.until);continue}
+ if(g.phase!=='play'){tick(g,g.until);continue}
  const l=legal(g),seq=g.seq,i=g.turn
  a.ok(!act(g,(i+1)%n,seq,'fold',0,1))
  const r=Math.random()
@@ -82,5 +82,60 @@ test('bouton heads-up après élimination et grosse blinde incomplète',()=>{
  a.equal(g.bbSeat,2);a.equal(g.d,1)
  a.equal(legal(g).call,5);a.equal(legal(g).raise,false)
  play(g,'call')
+ while(g.phase==="runout")tick(g,g.until)
  a.equal(g.ps.reduce((s,p)=>s+p.stack,0),30000)
+})
+test('équité, scores et combinaison en cours',()=>{
+ const {strength,id,equity}=require('./equity')
+ const A=s=>s.split(' ')
+ a.equal(best(A('As Ad 3h 4c 5d')).name,'Paire')
+ a.equal(best(A('As Ad 3h 4c 5d 2s')).name,'Quinte')
+ const h=[{i:0,cards:A('As Ks')},{i:2,cards:A('9c 9d')}]
+ a.equal(equity(h,A('Qs Js Ts 2h'))[0],100)
+ for(let j=0;j<5000;j++){
+  const d=deck(),x=d.slice(0,7),y=d.slice(2,9)
+  a.equal(Math.sign(strength(x.map(id))-strength(y.map(id))),Math.sign(best(x).score-best(y).score))
+ }
+})
+test('pause, reprise, capital choisi, tapis progressif et historique',()=>{
+ const {pause}=require('./engine')
+ const g=game([{name:'A'},{name:'B'}],0,{buy:5000,first:3})
+ a.equal(g.bb,100)
+ a.ok(pause(g,1200));a.ok(!tick(g,500000));a.ok(!play(g,'call'))
+ a.ok(pause(g,501200));a.equal(g.until,530000)
+ play(g,'raise',5000);play(g,'call')
+ for(const size of [0,3,4]){
+  a.equal(g.phase,'runout');a.equal(g.board.length,size)
+  a.ok(Math.abs(Object.values(g.equity).reduce((s,n)=>s+n,0)-100)<.2)
+  tick(g,g.until)
+ }
+ a.equal(g.board.length,5);a.equal(g.history[0].hand,1)
+ a.equal(g.ps[0].stack+g.ps[1].stack,10000)
+})
+
+test('quatre heures simulées à dix sièges avec délais, pauses et restauration',()=>{
+ const {pause}=require('./engine')
+ let now=0,g=make(10),iteration=0,restores=0
+ while(now<14400000){
+  if(g.phase==='end')g=game(g.ps,now)
+  const total=g.ps.reduce((sum,p)=>sum+p.stack+p.total,0)
+  a.equal(total,100000)
+  if(++iteration%19===0){
+   const deadline=g.until,started=g.start
+   a.ok(pause(g,now+1))
+   g=JSON.parse(JSON.stringify(g));restores++
+   a.equal(tick(g,now+9001),false)
+   a.ok(pause(g,now+9001))
+   a.equal(g.start-started,9000);a.equal(g.until-deadline,9000)
+  }
+  if(iteration%9===0||g.phase!=='play'){
+   now=g.until
+   a.ok(tick(g,now))
+  }else{
+   now=g.until-12000
+   const l=legal(g)
+   a.ok(act(g,g.turn,g.seq,l.call?'call':'check',0,now))
+  }
+ }
+ a.ok(restores>20)
 })

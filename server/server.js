@@ -1,6 +1,6 @@
 const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
 const {WebSocketServer}=require('ws')
-const {game,act,legal,tick,pots,blind}=require('./engine')
+const {game,act,legal,tick,pots,blind,best,pause}=require('./engine')
 const dir=process.env.DATA_DIR||'./data'
 fs.mkdirSync(dir,{recursive:true})
 if(process.getuid?.()===0&&dir==="/data"){fs.chownSync(dir,1000,1000);process.setgroups([]);process.setgid(1000);process.setuid(1000)}
@@ -13,21 +13,23 @@ for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.
  const r=JSON.parse(fs.readFileSync(dir+'/'+file))
  // Old rooms may finish their current tournament but cannot start another.
  if(!owned(r)&&!r.g)continue
- for(const u of r.users)u.off=Date.now()
+ for(const u of r.users){u.off=Date.now();u.seat??=crypto.randomUUID()}
  rooms.set(r.code,r)
 }
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
 const online=u=>peers.has(u.key)
 function snapshot(r,i){
  const g=r.g, now=Date.now()
- const s={now,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j])}))}
+ const s={now,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
  if(!g)return s
  const {deck,ps,...state}=g
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
- const level=Math.floor((now-g.start)/420000)
- s.g={...state,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
-  next:blind(level+1),levelNow:level,change:g.start+(level+1)*420000,
-  pending:blind(level),pots:pots(ps).map(p=>p.size),legal:i===g.turn?legal(g):null}
+ const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/420000)
+ const mine=ps[i]
+ const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
+ s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
+  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*420000,
+  pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?legal(g):null}
  return s
 }
 function sync(r){
@@ -38,7 +40,7 @@ function sync(r){
  r.users.forEach((u,i)=>{
   const w=peers.get(u.key)
   if(w?.readyState===1){
-   if(w.bufferedAmount>131072)return w.terminate()
+   if(w.bufferedAmount>524288)return w.terminate()
    w.send(JSON.stringify(snapshot(r,i)))
   }
  })
@@ -55,9 +57,12 @@ const httpd=http.createServer((req,res)=>{
  if(path==='/health')return res.end('Royale OK')
  const file=path==='/'?'index.html':path.slice(1)
  if(!/^index[.][a-zA-Z0-9.]+$/.test(file)||!fs.existsSync('web/'+file)){res.writeHead(404);return res.end()}
- res.setHeader('content-type',({html:'text/html',js:'application/javascript',wasm:'application/wasm',png:'image/png'})[file.split('.').pop()]||'application/octet-stream')
+ res.setHeader('content-type',({webmanifest:'application/manifest+json',svg:'image/svg+xml',html:'text/html',js:'application/javascript',wasm:'application/wasm',png:'image/png'})[file.split('.').pop()]||'application/octet-stream')
  res.setHeader('Cache-Control','no-cache')
- fs.createReadStream('web/'+file).on('error',()=>res.destroy()).pipe(res)
+ const zipped=/\bgzip\b/.test(req.headers['accept-encoding']||'')&&fs.existsSync('web/'+file+'.gz')
+ res.setHeader('Vary','Accept-Encoding')
+ if(zipped)res.setHeader('Content-Encoding','gzip')
+ fs.createReadStream('web/'+file+(zipped?'.gz':'')).on('error',()=>res.destroy()).pipe(res)
 })
 const wss=new WebSocketServer({server:httpd,maxPayload:2048})
 function limit(key,max,period=10000){
@@ -92,7 +97,7 @@ wss.on('connection',(w,req)=>{
     peers.get(u.key)?.close(4002,'Replaced')
    }else{
     if(!['create','join'].includes(a)||typeof m.name!=='string'||!m.name.trim()||m.name.length>14||/[\x00-\x1f]/.test(m.name)||!Number.isInteger(m.skin)||m.skin<0||m.skin>11)return error('Profil invalide')
-    if(a==='join'&&limit(ip+'invitation',16,60000))return error('Trop de tentatives, attends une minute')
+    if(a==='join'&&limit(ip+'invitation',24,60000))return error('Trop de tentatives, attends une minute')
     if(a==='create'){
      if(!enabled)return error('Création désactivée • configurer OWNER_KEY')
      if(limit(ip+'owner',6,60000)||limit('owner-global',40,60000))return error('Trop de tentatives, attends une minute')
@@ -100,10 +105,10 @@ wss.on('connection',(w,req)=>{
      if(rooms.size>=500)return error('Serveur complet')
      room={code:code(),users:[],host:0,chat:[]};rooms.set(room.code,room)
     }
-    if(!room||room.g||room.users.length>=10||a==='join'&&(!owned(room)||!online(room.users[0])))return error('Salon fermé ou introuvable')
+    if(!room||room.g||room.users.length>=10||a==='join'&&(room.locked||!owned(room)||!online(room.users[0])))return error('Salon fermé ou introuvable')
     if(room.users.some(x=>x.name===m.name.trim()))return error('Pseudo déjà pris')
     token=crypto.randomBytes(32).toString('hex')
-    u={name:m.name.trim(),skin:m.skin,key:hash(token),ready:false}
+    u={seat:crypto.randomUUID(),name:m.name.trim(),skin:m.skin,key:hash(token),ready:false}
     room.users.push(u)
     if(a==='create')room.ownerProof=signature(room)
     w.send(JSON.stringify({token,code:room.code}))
@@ -113,13 +118,31 @@ wss.on('connection',(w,req)=>{
   if(peers.get(u.key)!==w)return
   const i=r.users.indexOf(u)
   if(a==='ping'){
-   if(r.g&&m.level!==undefined&&m.level!==Math.floor((Date.now()-r.g.start)/420000))return w.send(JSON.stringify(snapshot(r,i)))
+   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/420000))return w.send(JSON.stringify(snapshot(r,i)))
    return w.send(JSON.stringify({pong:Date.now()}))
   }
   if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
-  else if(a==='ready'&&!r.g)u.ready=!u.ready
+  else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
+   note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
+  }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
+   if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
+   if(m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+    r.users.forEach(x=>x.ready=false)
+    r.buy=m.buy;r.first=m.first
+    note(r,'Nouveaux réglages • confirmez à nouveau')
+   }
+   r.locked=m.locked
+  }else if(!r.g&&owned(r)&&i===0&&a==='remove'){
+   const index=r.users.findIndex(x=>x.seat===m.seat)
+   if(index<=0)return error('Siège inconnu')
+   const [guest]=r.users.splice(index,1)
+   const peer=peers.get(guest.key)
+   peers.delete(guest.key)
+   if(peer){peer.send(JSON.stringify({error:'Accès retiré'}));peer.close()}
+   r.locked=true;r.chat=[];note(r,guest.name+' retiré • entrées verrouillées')
+  }else if(a==='ready'&&!r.g)u.ready=!u.ready
   else if(a==='start'&&!r.g&&owned(r)&&i===0&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
-   r.g=game(r.users);r.g.id=crypto.randomUUID();note(r,'Tournoi lancé')
+   r.g=game(r.users,Date.now(),{buy:r.buy,first:r.first});r.g.id=crypto.randomUUID();note(r,'Tournoi lancé')
   }else if(a==='again'&&owned(r)&&i===0&&r.g?.phase==='end'){
    delete r.g;r.users=r.users.filter(x=>!x.left);r.chat=[];r.users.forEach(x=>x.ready=false);note(r,'Nouveau tournoi')
   }else if(a==='leave'&&(!r.g||r.g.phase==='end')){
@@ -144,6 +167,7 @@ wss.on('connection',(w,req)=>{
  })
  w.on('close',()=>{
   if(!u||peers.get(u.key)!==w)return
+  if(u===r.users[0]&&r.g?.paused){pause(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
   peers.delete(u.key);u.ready=false;u.off=Date.now();note(r,u.name+' hors ligne');sync(r)
  })
 })

@@ -67,7 +67,8 @@ with sync_playwright() as pw:
  tap(614,332)
  shot('raise')
  tap(746,352)
- until(lambda:states[-1]['g']['phase']!='play')
+ until(lambda:states[-1]['g']['phase'] in ['pause','end'])
+ assert {len(s['g']['board']) for s in states if s.get('g',{}).get('phase')=='runout'}=={0,3,4}
  assert sum(q['stack'] for q in states[-1]['g']['ps'])==100000
  p.wait_for_timeout(1200)
  p.evaluate('friends.forEach(s=>s.close())')

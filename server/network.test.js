@@ -24,6 +24,18 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  }
  const c=[await connect({a:'create',ownerKey:key,name:'P0',skin:0})],code=c[0].s.code
  assert.match(code,/^\d{4}$/)
+ const extra=await connect({a:'join',code,name:'Invité',skin:5})
+ const opts={a:'settings',buy:5000,first:1,locked:true}
+ extra.put(opts);await wait(()=>extra.error)
+ assert.equal(extra.s.buy,10000)
+ c[0].put(opts);await wait(()=>extra.s.locked)
+ assert.equal(extra.s.buy,5000)
+ assert.ok((await connect({a:'join',code,name:'Autre',skin:6})).error)
+ c[0].put({a:'remove',seat:extra.s.users[1].seat})
+ await wait(()=>c[0].s.users.length===1)
+ assert.ok((await connect({a:'resume',code,token:extra.token})).error)
+ c[0].put({a:'settings',buy:10000,first:0,locked:false})
+ await wait(()=>!c[0].s.locked)
  for(let i=1;i<10;i++)c.push(await connect({a:'join',name:'P'+i,skin:i,code}))
  const tokens=c.map(w=>w.token)
  c[0].close();await wait(()=>!c[1].s.users[0].on)
@@ -34,6 +46,20 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  c[1].put({a:'start'});await wait(()=>c[1].error)
  assert.ok(!c[1].s.g)
  c[0].put({a:'start'});await wait(()=>c.every(w=>w.s.g))
+ const first=c[0].s.g
+ const pause={a:'pause',id:first.id,seq:first.seq}
+ c[1].error=null;c[1].put(pause);await wait(()=>c[1].error)
+ assert.ok(!c[1].s.g.paused)
+ c[0].put(pause)
+ await wait(()=>c.every(w=>w.s.g.paused))
+ const current=c[first.turn]
+ current.error=null
+ current.put({a:'fold',id:first.id,seq:current.s.g.seq})
+ await wait(()=>current.error)
+ assert.ok(!current.s.g.legal)
+ c[0].put({...pause,seq:c[0].s.g.seq})
+ await wait(()=>c.every(w=>!w.s.g.paused))
+ assert.ok(c[0].s.g.until>first.until)
  const cards=c.map((w,i)=>w.s.g.ps[i].cards)
  assert.equal(new Set(cards.flat()).size,20)
  c.forEach(w=>{assert.equal(w.s.g.ps.flatMap(p=>p.cards).length,2);assert.ok(!w.s.g.deck)})
@@ -60,10 +86,11 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  c[i]=await connect({a:'resume',code,token:tokens[i]})
  assert.deepEqual(c[i].s.g.ps[i].cards,cards[i])
  }
+ async function waitLong(seq){for(let j=0;j<220;j++){if(c[0].s.g.seq!==seq||c[0].s.g.phase==='end')return;await sleep(50)}assert.fail('stalled')}
  for(let k=0;k<200;k++){
  const g=c[0].s.g
  if(g.phase==='end')break
- if(g.phase==='pause'){await sleep(7700);continue}
+ if(g.phase!=='play'){await waitLong(g.seq);continue}
  const w=c[g.turn];await wait(()=>w.s.g.seq===g.seq)
  const l=w.s.g.legal
  w.put({a:l.raise?'raise':l.call?'call':'check',n:l.max,id:g.id,seq:g.seq})

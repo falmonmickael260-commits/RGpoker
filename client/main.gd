@@ -58,6 +58,8 @@ var music = AudioStreamPlayer.new()
 var current_seq = -1
 var wager = 0
 var view = "home"
+var join_draft = ""
+var profile_return = "home"
 
 var last_chat = ""
 var old_hand = -1
@@ -206,7 +208,7 @@ func measure():
  compact=css.x<1150 or css.y<615 or portrait or OS.has_feature("mobile") or available.aspect()<1.55
  ui.rotation=PI/2 if portrait else 0
  ui.position=Vector2(size.x,0) if portrait else Vector2.ZERO
- var small=compact and view in ["home","table","lobby","join","owner"]
+ var small=compact and view in ["home","table","lobby","join","owner","profile"]
  logical=Vector2(1200,660) if small else Vector2(1600,900)
  var fit=Vector2(available.x/logical.x,available.y/logical.y)
  # Limit distortion on ultrawide devices and square tablets.
@@ -219,6 +221,11 @@ func measure():
 
 func reflow():
  if not is_node_ready(): return
+ # A mobile keyboard may resize the canvas while a LineEdit owns focus.
+ # Keep that field alive instead of destroying its active IME connection.
+ if not state and get_viewport().gui_get_focus_owner() is LineEdit:
+  measure()
+  return
  if is_instance_valid(chat_entry): draft=chat_entry.text
  if state:
   if view=="final": final_view()
@@ -265,17 +272,11 @@ func menu(page="home"):
   btn("Créer la table",cx-339,cy+19,678,86,func(): create_private(key_field.text,key_field),true,29)
   btn("Retour",cx-339,cy+138,678,82,menu.bind("home"),false,25)
   return
- if page=="join" and compact:
-  panel(232,36,736,588)
-  btn("‹ Retour",255,58,172,78,menu.bind("home"),false,25)
-  txt("Rejoindre un salon",292,144,616,78,43,GOLD,true)
-  var entry=input("",322,244,556,86,4)
-  entry.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
-  entry.placeholder_text="Code à 4 chiffres"
-  entry.add_theme_font_size_override("font_size",34)
-  entry.text_submitted.connect(join_room)
-  btn("Rejoindre",322,358,556,91,func(): join_room(entry.text),true,30)
-  btn(nick+"   ·   Modifier le profil",322,483,556,80,menu.bind("profile"),false,25)
+ if page=="join":
+  join_menu()
+  return
+ if page=="profile" and compact:
+  compact_profile()
   return
 
  if page=="home" and compact:
@@ -294,15 +295,17 @@ func menu(page="home"):
   txt("Tournoi privé",1170,271,275,32,18,DIM)
   btn("Créer un salon",1030,374,418,70,menu.bind("owner"),true,24)
   for j in range(4):
-   btn(["Rejoindre un salon","Personnaliser mon personnage","Paramètres","Règles du poker"][j],1030,462+73*j,418,58,menu.bind(["join","profile","settings","rules"][j]))
+   btn(["Rejoindre un salon","Personnaliser mon personnage","Paramètres","Règles du poker"][j],1030,462+73*j,418,58,open_profile.bind("home") if j==1 else menu.bind(["join","profile","settings","rules"][j]))
   txt("2 – 10 JOUEURS      •      JETONS FICTIFS",1030,758,418,32,16,DIM)
   return
  panel(190,55,1220,790)
- btn("‹   Retour",225,86,145,52,menu.bind("home"))
+ btn("‹   Retour",225,86,145,52,menu.bind(profile_return if page=="profile" else "home"))
  txt({"profile":"Votre personnage","settings":"Paramètres","join":"Rejoindre un salon","rules":"Texas Hold’em"}[page],390,80,820,70,40,GOLD,true)
  if page=="profile":
   actor(skin,495,200,302)
+  txt("Ton pseudo",315,567,360,42,24,GOLD)
   var name_field = input(nick,315,615,360,60,14)
+  name_field.placeholder_text="Ton pseudo"
   name_field.text_changed.connect(func(v): nick=v)
   for j in 12:
    var x = 732+j%4*155
@@ -310,14 +313,6 @@ func menu(page="home"):
    btn("",x,y,142,165,choose.bind(j),j==skin)
    actor(j,x+71,y+4,124)
   btn("Valider",580,744,440,64,validate_profile,true)
- elif page=="join":
-  txt("Code à 4 chiffres",400,251,800,45,24,DIM)
-  var field = input("",555,321,490,80,4)
-  field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
-  field.grab_focus()
-  btn("Rejoindre",555,430,490,68,func(): join_room(field.text),true)
-  field.text_submitted.connect(join_room)
-  btn(nick+"   ·   Modifier le profil",555,524,490,60,menu.bind("profile"))
  elif page=="settings":
   txt("Adresse du serveur",380,208,840,50)
   var url = input(endpoint,380,270,840,64,240)
@@ -332,15 +327,83 @@ func menu(page="home"):
   var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Blindes toutes les 7 min. Pause automatique de 4 min après 30 min de jeu.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
+func open_profile(origin="home"):
+ profile_return=origin
+ menu("profile")
+
+func digits_only(value:String) -> String:
+ var result=""
+ for c in value:
+  if c in "0123456789": result+=c
+ return result.left(4)
+
+func join_edit(value:String,field:LineEdit):
+ join_draft=digits_only(value)
+ if field.text!=join_draft:
+  field.text=join_draft
+  field.caret_column=join_draft.length()
+
+func code_key(field:LineEdit,key:String):
+ var value=field.text
+ if key=="⌫": value=value.left(maxi(0,value.length()-1))
+ elif key=="Effacer": value=""
+ elif value.length()<4: value+=key
+ join_edit(value,field)
+ field.text=join_draft
+ field.caret_column=join_draft.length()
+
+func join_menu():
+ var dx=(logical.x-1200)/2
+ var dy=(logical.y-660)/2
+ panel(dx+28,dy+24,1144,612)
+ btn("‹ Retour",dx+48,dy+44,154,62,menu.bind("home"),false,25)
+ txt("Rejoindre un salon",dx+226,dy+44,928,62,40,GOLD,true)
+ actor(skin,dx+141,dy+140,150)
+ txt(nick,dx+224,dy+142,340,50,32)
+ btn("Pseudo / skin",dx+224,dy+200,340,68,open_profile.bind("join"),false,27)
+ txt("Code à 4 chiffres",dx+60,dy+305,504,48,30,GOLD)
+ var field=input(join_draft,dx+60,dy+363,504,84,4)
+ field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
+ field.placeholder_text="0000"
+ field.add_theme_font_size_override("font_size",42)
+ field.text_changed.connect(join_edit.bind(field))
+ field.text_submitted.connect(join_room)
+ btn("Rejoindre",dx+60,dy+480,504,90,func(): join_room(field.text),true,32)
+ var keys=["1","2","3","4","5","6","7","8","9","Effacer","0","⌫"]
+ for j in keys.size():
+  var key=keys[j]
+  btn(key,dx+618+(j%3)*169,dy+144+int(j/3)*109,153,95,code_key.bind(field,key),false,28 if key=="Effacer" else 40)
+
+func compact_profile():
+ panel(20,18,1160,624)
+ btn("‹ Retour",40,34,152,64,menu.bind(profile_return),false,25)
+ txt("Votre personnage",212,32,948,65,41,GOLD,true)
+ actor(skin,230,124,206)
+ txt("Ton pseudo",44,385,372,45,29,GOLD)
+ var name_field=input(nick,44,437,372,67,14)
+ name_field.placeholder_text="Ton pseudo"
+ name_field.add_theme_font_size_override("font_size",30)
+ name_field.text_changed.connect(func(v): nick=v)
+ btn("Valider",44,529,372,80,validate_profile,true,30)
+ for j in 12:
+  var x=451+j%4*176
+  var y=120+int(j/4)*166
+  btn("",x,y,163,155,choose.bind(j),j==skin)
+  actor(j,x+81,y+3,119)
+
 func choose(j):
  skin=j
  menu("profile")
 
 func validate_profile():
  nick=nick.strip_edges()
- if not nick: nick="Alex"
+ if not nick:
+  toast("Entre ton pseudo")
+  return
  save()
- menu()
+ var destination=profile_return
+ profile_return="home"
+ menu(destination)
 
 func customize(felt,url):
  endpoint=url.text
@@ -369,12 +432,17 @@ func toggle_sound(url):
  menu("settings")
 
 func join_room(s):
- code=s.strip_edges()
- if code.length()!=4 or not code.is_valid_int():
+ code=digits_only(s)
+ if code.length()!=4:
   toast("Entre les quatre chiffres du salon")
   return
- if code==cfg.get_value("p","code",""):
-  token=cfg.get_value("p","token","")
+ token=cfg.get_value("p","token","") if code==cfg.get_value("p","code","") else ""
+ nick=nick.strip_edges()
+ if not nick:
+  open_profile("join")
+  toast("Entre ton pseudo avant de rejoindre")
+  return
+ save()
  connect_room("resume" if token else "join")
 
 func create_private(secret,field):
@@ -458,8 +526,8 @@ func _process(_delta):
    var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
    if is_instance_valid(chat_entry): draft=chat_entry.text
    if state.has("g")!=msg.has("g"): drawer=""
-   var on_break=bool(msg.get("g",{}).get("breakUntil"))
-   if on_break!=bool(state.get("g",{}).get("breakUntil")):
+   var on_break=int(msg.get("g",{}).get("breakUntil",0))>0
+   if on_break!=(int(state.get("g",{}).get("breakUntil",0))>0):
     drawer=""
     fx(4)
    state=msg
@@ -854,7 +922,7 @@ func compact_home():
  txt("2 – 10 joueurs",816,110,332,40,23,DIM)
  btn("Créer un salon",668,185,476,82,menu.bind("owner"),true,29)
  for j in 4:
-  btn(["Rejoindre un salon","Personnage","Paramètres","Règles du poker"][j],668,281+87*j,476,75,menu.bind(["join","profile","settings","rules"][j]),false,27)
+  btn(["Rejoindre un salon","Personnage","Paramètres","Règles du poker"][j],668,281+87*j,476,75,open_profile.bind("home") if j==1 else menu.bind(["join","profile","settings","rules"][j]),false,27)
 
 func toggle_drawer(which):
  drawer="" if drawer==which else which

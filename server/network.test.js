@@ -14,7 +14,7 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  await boot()
  async function connect(m){
  const w=new WS('ws://localhost:18977')
- w.on('message',d=>{const x=JSON.parse(d);if(x.token)w.token=x.token;else if(x.error)w.error=x.error;else w.s=x})
+ w.on('message',d=>{const x=JSON.parse(d);if(x.token)w.token=x.token;else if(x.error)w.error=x.error;else if(x.pong)w.pong=x;else{w.s=x;w.snapshots=(w.snapshots||0)+1}})
  w.put=x=>w.send(JSON.stringify(x))
  await once(w,'open');w.put(m);await wait(()=>w.s||w.error);return w
  }
@@ -47,6 +47,16 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  assert.ok(!c[1].s.g)
  c[0].put({a:'start'});await wait(()=>c.every(w=>w.s.g))
  const first=c[0].s.g
+ // A stale blind level must receive both a heartbeat ack and a fresh snapshot.
+ const snapshotsBeforePing=c[0].snapshots
+ c[0].pong=null
+ c[0].put({a:'ping',level:-1,echo:12345})
+ await wait(()=>c[0].pong?.echo===12345&&c[0].snapshots>snapshotsBeforePing)
+ assert.ok(c[0].pong.pong>0)
+ assert.equal(c[0].s.g.id,first.id)
+ c[0].pong=null
+ c[0].put({a:'ping',level:first.levelNow,echo:67890})
+ await wait(()=>c[0].pong?.echo===67890)
  const pause={a:'pause',id:first.id,seq:first.seq}
  c[1].error=null;c[1].put(pause);await wait(()=>c[1].error)
  assert.ok(!c[1].s.g.paused)

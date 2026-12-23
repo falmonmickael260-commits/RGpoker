@@ -1,6 +1,6 @@
 const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
 const {WebSocketServer}=require('ws')
-const {game,act,legal,tick,pots,blind,best,pause,syncBreak,BREAK_AT}=require('./engine')
+const {game,act,legal,tick,pots,blind,best,pause,clearLegacyBreak}=require('./engine')
 const dir=process.env.DATA_DIR||'./data'
 fs.mkdirSync(dir,{recursive:true})
 if(process.getuid?.()===0&&dir==="/data"){fs.chownSync(dir,1000,1000);process.setgroups([]);process.setgid(1000);process.setuid(1000)}
@@ -27,7 +27,7 @@ function snapshot(r,i){
  const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/420000)
  const mine=ps[i]
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
- s.g={...state,current,breakAt:g.breakTaken?null:g.start+BREAK_AT,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
+ s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
   next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*420000,
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?legal(g):null}
  return s
@@ -79,8 +79,9 @@ wss.on('connection',(w,req)=>{
  const authTimer=setTimeout(()=>{if(!u)w.terminate()},15000)
  w.once('close',()=>clearTimeout(authTimer))
  const error=message=>{console.warn('Refus',message);w.send(JSON.stringify({error:message}))}
- w.alive=true;w.on('pong',()=>w.alive=true);w.on('error',e=>console.error(e.message))
+ w.lastSeen=Date.now();w.on('pong',()=>w.lastSeen=Date.now());w.on('error',e=>console.error(e.message))
  w.on('message',raw=>{
+  w.lastSeen=Date.now()
   if(limit(w,60))return w.close()
   let m
   try{m=JSON.parse(raw)}catch{return w.close()}
@@ -113,14 +114,18 @@ wss.on('connection',(w,req)=>{
     if(a==='create')room.ownerProof=signature(room)
     w.send(JSON.stringify({token,code:room.code}))
    }
-   clearTimeout(authTimer);r=room;if(r.g)syncBreak(r.g,Date.now());peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
+   clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
   }
   if(peers.get(u.key)!==w)return
-  if(r.g&&syncBreak(r.g,Date.now()))sync(r)
+  if(r.g&&clearLegacyBreak(r.g,Date.now()))sync(r)
   const i=r.users.indexOf(u)
   if(a==='ping'){
-   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/420000))return w.send(JSON.stringify(snapshot(r,i)))
-   return w.send(JSON.stringify({pong:Date.now()}))
+   // Always acknowledge the heartbeat, including when a blind update is due.
+   const pong={pong:Date.now()}
+   if(Number.isSafeInteger(m.echo))pong.echo=m.echo
+   w.send(JSON.stringify(pong))
+   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/420000))w.send(JSON.stringify(snapshot(r,i)))
+   return
   }
   if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
   else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
@@ -188,6 +193,9 @@ setInterval(()=>{
 },100)
 setInterval(()=>{
  for(const [k,v] of rates)if(v.end<Date.now())rates.delete(k)
- for(const w of wss.clients){if(!w.alive)w.terminate();else{w.alive=false;w.ping()}}
+ const now=Date.now()
+ // A single missed transport pong is common on congested/mobile connections;
+ // accept either protocol traffic or a pong as proof of liveness.
+ for(const w of wss.clients){if(now-w.lastSeen>45000)w.terminate();else if(w.readyState===1)w.ping()}
 },15000)
 httpd.listen(process.env.PORT||8080,()=>console.log('Royale ready'))

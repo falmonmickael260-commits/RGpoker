@@ -41,8 +41,6 @@ for(let n=2;n<=10;n++)test('tournoi '+n,()=>{
  const g=make(n)
  for(let k=0;k<2000&&g.phase!=='end';k++){
  a.equal(g.ps.reduce((s,p)=>s+p.stack+p.total,0),10000*n)
- if(g.breakUntil){tick(g,g.breakUntil);continue}
- if(!g.breakTaken&&g.until>g.start+1800000){tick(g,g.start+1800000);continue}
  if(g.phase!=='play'){tick(g,g.until);continue}
  const l=legal(g),seq=g.seq,i=g.turn
  a.ok(!act(g,(i+1)%n,seq,'fold',0,1))
@@ -122,8 +120,6 @@ test('quatre heures simulées à dix sièges avec délais, pauses et restauratio
   if(g.phase==='end')g=game(g.ps,now)
   const total=g.ps.reduce((sum,p)=>sum+p.stack+p.total,0)
   a.equal(total,100000)
-  if(g.breakUntil){now=g.breakUntil;tick(g,now);continue}
-  if(!g.breakTaken&&g.until>g.start+1800000){now=g.start+1800000;tick(g,now);continue}
   if(++iteration%19===0){
    const deadline=g.until,started=g.start
    a.ok(pause(g,now+1))
@@ -143,39 +139,30 @@ test('quatre heures simulées à dix sièges avec délais, pauses et restauratio
  }
  a.ok(restores>20)
 })
-test('pause automatique unique après 30 min de jeu effectif, reprise à 34 min',()=>{
- const {pause}=require('./engine')
- let g=make(3)
- a.ok(pause(g,5000));a.ok(pause(g,65000))
- const due=1860000,back=2100000
+test('pas de pause automatique après 30 minutes, action et blindes inchangées',()=>{
+ const g=make(3),due=1800000
  g.until=due+17000
- const snapshot=structuredClone(g.ps),seq=g.seq,turn=g.turn
- a.equal(tick(g,due-1),false)
- a.equal(act(g,turn,g.seq,'fold',0,due),false)
- a.ok(tick(g,due+65))
- a.equal(g.paused,due);a.equal(g.breakUntil,back)
- a.ok(!pause(g,due+1000))
- a.ok(!act(g,g.turn,g.seq,'fold',0,due+1250))
- g=JSON.parse(JSON.stringify(g))
- a.ok(!tick(g,back-1));a.ok(tick(g,back))
- a.equal(g.until-back,17000)
- a.equal(back-g.start,1800000)
- a.equal(g.turn,turn);a.deepEqual(g.ps,snapshot)
- a.ok(!act(g,g.turn,seq,'fold',0,back))
- a.ok(act(g,g.turn,g.seq,'call',0,back+100))
- g.until=back+1900000
- a.ok(!tick(g,back+1800000))
+ const seq=g.seq,turn=g.turn
+ a.equal(tick(g,due),false)
+ a.equal(g.paused,undefined);a.equal(g.breakUntil,undefined)
+ a.equal(g.seq,seq);a.equal(g.turn,turn)
+ a.ok(act(g,turn,seq,'fold',0,due+100))
+ a.equal(g.start,0)
+ deal(g,2100000)
+ a.equal(g.level,5);a.equal(g.bb,200)
 })
-test('pause entre deux mains, pendant un tapis ou hors ligne',()=>{
- const {syncBreak}=require('./engine')
+test('ancienne pause automatique sauvegardée : reprise immédiate avec temps restant',()=>{
+ const {clearLegacyBreak}=require('./engine')
  for(const phase of ['pause','runout','play']){
   const g=make(2)
-  g.phase=phase;g.until=1801550
-  a.ok(syncBreak(g,2100000))
-  a.equal(g.phase,phase);a.equal(g.until,2041550)
-  a.equal(g.start,240000);a.ok(!g.paused)
-  a.ok(!syncBreak(g,2100010))
+  g.phase=phase;g.until=1801550;g.paused=1800000;g.breakUntil=2040000;g.breakTaken=true
+  const original=structuredClone(g.ps)
+  a.ok(clearLegacyBreak(g,1860000))
+  a.equal(g.phase,phase);a.equal(g.until,1861550)
+  a.equal(g.start,60000);a.equal(g.paused,undefined)
+  a.deepEqual(g.ps,original)
+  a.ok(!clearLegacyBreak(g,2100010))
  }
- const finished=make(2);finished.phase='end'
- a.ok(!syncBreak(finished,1900000))
+ const manual=make(2);manual.paused=15000
+ a.ok(!clearLegacyBreak(manual,1800000));a.equal(manual.paused,15000)
 })

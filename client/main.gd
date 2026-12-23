@@ -23,8 +23,6 @@ var haptics=true
 var ambient=0.25
 var selected_guest=""
 var warned=false
-var break_clock
-var break_hint
 var timer_fill
 var show_index=0
 var final_at=0
@@ -45,6 +43,12 @@ var pending = {}
 var state = {}
 var last_packet = 0
 var last_ping = 0
+var ping_pending = false
+var last_poll = 0
+var authenticating = false
+var request_sent = false
+const CONNECTION_TIMEOUT = 45000
+const PING_INTERVAL = 5000
 var attempts = 0
 var retry = 0
 var sync_time = 0
@@ -273,8 +277,6 @@ func reset():
   ui.remove_child(n)
   n.queue_free()
  network_label=null
- break_clock=null
- break_hint=null
  timer_fill=null
  clock_label = null
  action_time = null
@@ -362,7 +364,7 @@ func menu(page="home"):
   btn("Dos   ·   "+BACKS[backs],824,605,396,70,customize.bind(false,url),false,21)
   btn("Enregistrer",570,722,460,68,func(): set_url(url.text),true)
  else:
-  var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Blindes toutes les 7 min. Pause automatique de 4 min après 30 min de jeu.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
+  var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Blindes toutes les 7 min.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
 # Use a real HTML input for entry and profile fields on Web. Unlike the
@@ -599,6 +601,11 @@ func connect_room(a,secret=""):
  ws=WebSocketPeer.new()
  pending={"a":a,"name":nick,"code":code,"skin":skin,"token":token}
  if a=="create": pending["ownerKey"]=secret
+ authenticating=true
+ request_sent=false
+ ping_pending=false
+ ping_ms=-1
+ last_ping=0
  last_packet=Time.get_ticks_msec()
  retry=last_packet+min(10000,1000*(1<<mini(4,attempts)))+randi_range(0,350)
  attempts+=1
@@ -617,6 +624,11 @@ func home():
  cfg.set_value("p","token","")
  cfg.set_value("p","code","")
  pending={}
+ authenticating=false
+ request_sent=false
+ ping_pending=false
+ attempts=0
+ ping_ms=-1
  state={}
  muted=[]
  save()
@@ -627,33 +639,46 @@ func duration(ms):
  return "%02d:%02d" %[sec/60,sec%60]
 
 func _process(_delta):
- ws.poll()
  var now=Time.get_ticks_msec()
- if (token or pending) and ws.get_ready_state()!=WebSocketPeer.STATE_CLOSED and now-last_packet>16000:
-  ws.close()
-  ws=WebSocketPeer.new()
-  retry=now
- if token and now-last_ping>5000 and not pending and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
-  last_ping=now
-  send({"a":"ping","level":state.g.levelNow if state.has("g") else -1})
+ var wakeup=last_poll>0 and now-last_poll>2000
+ last_poll=now
+ ws.poll()
+ # Drain queued traffic before deciding a connection is dead. Mobile browsers
+ # suspend Godot's frame loop when the display locks or the app is backgrounded.
+ if wakeup:
+  last_packet=now
+  ping_pending=false
+  ping_ms=-1
+  last_ping=0
  if ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
-  if pending:
-   send(pending)
-   pending={}
+  if authenticating and not request_sent:
+   if ws.send_text(JSON.stringify(pending))==OK:
+    request_sent=true
+    last_packet=now
   while ws.get_available_packet_count():
    var msg=JSON.parse_string(ws.get_packet().get_string_from_utf8())
    if not msg is Dictionary: continue
    last_packet=now
-   attempts=0
    if msg.has("pong"):
-    ping_ms=now-last_ping
-    if state:
-     sync_time=now
-     state.now=msg.pong+int(ping_ms/2)
+    if ping_pending and not wakeup and int(msg.get("echo",last_ping))==last_ping:
+     ping_ms=maxi(0,Time.get_ticks_msec()-last_ping)
+     ping_pending=false
+     if state:
+      sync_time=now
+      state.now=msg.pong+int(ping_ms/2)
     continue
    if msg.has("error"):
     toast(msg.error)
-    if msg.error in ["Session expirée","Table fermée","Accès retiré"]: home();toast(msg.error)
+    if msg.error in ["Session expirée","Table fermée","Accès retiré"]:
+     home()
+     toast(msg.error)
+     return
+    if authenticating:
+     authenticating=false
+     request_sent=false
+     pending={}
+     ws.close()
+     attempts=0
     continue
    if msg.has("token"):
     token=msg.token
@@ -662,13 +687,14 @@ func _process(_delta):
     cfg.set_value("p","code",code)
     save()
     continue
+   if not msg.has("users"): continue
+   authenticating=false
+   request_sent=false
+   pending={}
+   attempts=0
    var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
    if is_instance_valid(chat_entry): draft=chat_entry.text
    if state.has("g")!=msg.has("g"): drawer=""
-   var on_break=int(msg.get("g",{}).get("breakUntil",0))>0
-   if on_break!=(int(state.get("g",{}).get("breakUntil",0))>0):
-    drawer=""
-    fx(4)
    state=msg
    sync_time=now
    if state.has("g"): table_view()
@@ -676,7 +702,24 @@ func _process(_delta):
    if focused and is_instance_valid(chat_entry):
     chat_entry.grab_focus()
     chat_entry.caret_column=draft.length()
- elif ws.get_ready_state()==WebSocketPeer.STATE_CLOSED and now>=retry:
+ # An outstanding ping is never overwritten by another ping. A single slow
+ # response must not be interpreted as a lost connection or a false RTT.
+ if token and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
+  if now-last_ping>=PING_INTERVAL and not ping_pending:
+   last_ping=now
+   ping_pending=true
+   send({"a":"ping","level":state.g.levelNow if state.has("g") else -1,"echo":last_ping})
+  elif ping_pending and now-last_ping>15000 and now-last_packet<15000:
+   # State messages prove the connection is alive even if a pong was lost.
+   ping_pending=false
+   ping_ms=-1
+ if (token or authenticating) and ws.get_ready_state()!=WebSocketPeer.STATE_CLOSED and now-last_packet>CONNECTION_TIMEOUT:
+  ws.close()
+  ws=WebSocketPeer.new()
+  ping_pending=false
+  ping_ms=-1
+  retry=now+min(10000,1000*(1<<mini(4,attempts)))+randi_range(0,350)
+ if ws.get_ready_state()==WebSocketPeer.STATE_CLOSED and now>=retry:
   if token and ws.get_close_code()==4002:
    home()
    toast("Session ouverte ailleurs")
@@ -684,11 +727,16 @@ func _process(_delta):
   if token:
    toast("Reconnexion…")
    connect_room("resume")
-  elif pending:
-   toast("Serveur indisponible")
+  elif authenticating:
+   # A create/join might already have succeeded on the server. Never replay it
+   # automatically without a session token (it could create a second room).
+   toast("Connexion interrompue, réessaie")
    pending={}
+   authenticating=false
+   request_sent=false
+   attempts=0
  if is_instance_valid(network_label):
-  var stale=ws.get_ready_state()!=WebSocketPeer.STATE_OPEN or now-last_packet>9000
+  var stale=ws.get_ready_state()!=WebSocketPeer.STATE_OPEN or now-last_packet>15000
   network_label.text="Hors ligne" if stale else ("%d ms"%ping_ms if ping_ms>=0 else "En ligne")
   network_label.add_theme_color_override("font_color",Color("ff8977") if stale else (GOLD if ping_ms>300 else MINT))
  if is_instance_valid(clock_label) and state.has("g"):
@@ -696,14 +744,6 @@ func _process(_delta):
   var t=g.get("paused",state.now+now-sync_time)
   var wait_ms=g.change-t
   clock_label.text="Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"]
-  if g.get("breakUntil"):
-   var countdown=duration(g.breakUntil-state.now-now+sync_time)
-   clock_label.text="Pause automatique   •   "+countdown
-   if is_instance_valid(break_clock): break_clock.text=countdown
-  elif g.get("breakAt") and not g.has("paused") and g.breakAt-t<=60000:
-   clock_label.text="Pause de 4 min dans "+duration(g.breakAt-t)
-  if is_instance_valid(break_hint) and g.get("breakAt"):
-   break_hint.text="Pause dans "+duration(g.breakAt-t)
   if is_instance_valid(action_time):
    var remains=g.until-t
    action_time.text=duration(remains)
@@ -1326,7 +1366,6 @@ func table_extras(g,total):
   label="Spectateur" if g.ps[state.me].place else "Main couchée"
  elif g.phase=="play":
   label="Préflop"
- if g.get("breakUntil"): label=""
  if label and not (g.pots.size()>1 and g.ps.any(func(q):return not q.stack and q.total) and small):
   var y=382 if small else 520
   panel(mid-184,y,368,33,Color("061414e9"),Color("496e59"),14)
@@ -1347,9 +1386,7 @@ func tournament_panel(g):
  for j in 3:
   var key=["stats","history","log"][j]
   btn(["Classement","Mains","Journal"][j],x+13+j*191,y+11,182,59,toggle_tab.bind(key),drawer==key,22)
- if g.get("breakUntil"):
-  txt("Pause",x+590,y+11,173,59,22,GOLD)
- elif state.me==state.host and g.phase!="end":
+ if state.me==state.host and g.phase!="end":
   btn("Reprise" if g.has("paused") else "Pause",x+590,y+11,173,59,request_pause,g.has("paused"),22)
  btn("×",x+816,y+11,85,59,toggle_tab.bind(""),false,32)
  if drawer=="stats":
@@ -1365,8 +1402,6 @@ func tournament_panel(g):
    for k in 5:
     txt(rows[j][k],x+[16,117,409,585,723][k],y+75+j*33,[93,280,166,135,174][k],33,21,GOLD if not j else (MINT if order[j-1].i==state.me else IVORY))
  elif drawer=="log":
-  if g.get("breakAt"):
-   break_hint=txt("",x+12,y+76,892,38,22,GOLD)
   var lines=g.log.slice(-9)
   for j in lines.size(): txt(lines[j],x+12,y+118+j*36,892,36,22)
  else:
@@ -1406,11 +1441,7 @@ func celebration():
 
 func paused_controls(g):
  var y=536 if compact else 760
- if g.get("breakUntil"):
-  break_clock=txt(duration(g.breakUntil-state.now),32,y,297,112,54,GOLD,true)
-  txt("Pause de 4 minutes",319,y+7,854,52,30,GOLD,true)
-  txt("Reprise automatique   •   Blindes et temps de parole suspendus",291,y+61,884,45,23,MINT)
- elif state.me==state.host:
+ if state.me==state.host:
   txt("Tournoi en pause",55,y,555,110,34,GOLD,true)
   btn("Reprendre le tournoi",625,y+10,509,90,request_pause,true,28)
  else:

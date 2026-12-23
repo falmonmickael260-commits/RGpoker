@@ -6,7 +6,7 @@ async function join(i){
  return new Promise((ok,fail)=>{
  const w=new WS(url)
  peers.push(w)
- w.on('open',()=>w.send(JSON.stringify({a:i?'join':'create',name:'Test'+i,skin:i,code})))
+ w.on('open',()=>w.send(JSON.stringify({a:i?'join':'create',ownerKey:i?undefined:process.env.OWNER_KEY,name:'Test'+i,skin:i,code})))
  w.on('message',d=>{
  const m=JSON.parse(d)
  if(m.error)fail(Error(m.error))

@@ -2,13 +2,24 @@
 
 Texas Hold’em No Limit privé pour 2 à 10 amis. Uniquement des jetons fictifs. Client Godot 4.4.1 en GDScript et serveur autoritaire Node.js 24. La version Web compilée se trouve dans `server/web`. Le serveur diffuse le jeu et les WebSockets sur le même port.
 
+## Accès du propriétaire
+
+Définir **OWNER_KEY** sur le service Railway dans Variables avant de lancer une table. Choisir exactement huit chiffres, garder la valeur secrète et redéployer. Sans cette variable, toute création est refusée. Ne jamais placer le code dans le client, le dépôt, un lien ou une capture. Utiliser uniquement le domaine HTTPS de confiance. La personne qui connaît ce secret peut créer une table.
+
+En local, créer server/.env avec une ligne OWNER_KEY suivie du signe égal et du code privé. npm start lit ce fichier. Pour Docker ou les scripts de test manuels, exporter OWNER_KEY dans l’environnement du terminal. Utiliser un code de test distinct pour les tests. Les tests Node génèrent leur propre code.
+
+1. Le propriétaire saisit son code privé dans Créer un salon. Le serveur génère une invitation à quatre chiffres, zéros initiaux compris.
+2. Les invités choisissent Rejoindre et saisissent uniquement les quatre chiffres. Les inscriptions sont fermées dès le lancement. Le propriétaire doit être connecté pour accueillir de nouveaux joueurs et lancer le tournoi.
+3. Une interruption réseau déclenche une reprise automatique. Après rechargement, saisir de nouveau les quatre chiffres sur le même navigateur et le même profil. Le serveur vérifie aussi un jeton de session enregistré localement. Un autre profil avec le même pseudo ne peut pas reprendre la place. Ce mécanisme identifie la session, sans identification matérielle. Un jeton copié peut donner accès à la place. Ne pas utiliser la navigation privée.
+4. Si le propriétaire se déconnecte, les joueurs continuent le tournoi en cours. Lui seul peut lancer la revanche. Quitter volontairement le salon avant le début ou après la finale ferme la table. Un changement du secret invalide les anciens droits de lancement. Les tournois déjà lancés peuvent se terminer.
+
 ## Jouer localement
 
 Depuis la racine avec Docker
 
 ```sh
 docker build -t royale .
-docker run --name royale -p 8080:8080 -v royale-data:/data royale
+docker run -e OWNER_KEY --name royale -p 8080:8080 -v royale-data:/data royale
 ```
 
 Ou avec Node.js 24
@@ -20,7 +31,7 @@ npm test
 npm start
 ```
 
-Ouvrir http://localhost:8080 dans deux profils de navigateur distincts. Choisir deux pseudonymes différents dans **Personnaliser mon personnage**. Un joueur crée le salon, l’autre entre le code. Chacun clique sur **Je suis prêt**, puis l’hôte lance la partie. Une seule connexion active par session. Deux onglets d’un même profil peuvent partager le stockage de Godot. Ne jamais transmettre son fichier de préférences.
+Ouvrir http://localhost:8080 dans deux profils de navigateur distincts. Choisir deux pseudonymes différents dans **Personnaliser mon personnage**. Le propriétaire crée le salon, l’autre entre le code. Chacun clique sur **Je suis prêt**, puis l’hôte lance la partie. Une seule connexion active par session. Deux onglets d’un même profil peuvent partager le stockage de Godot. Ne jamais transmettre son fichier de préférences.
 
 ## Railway
 
@@ -36,9 +47,9 @@ Ouvrir http://localhost:8080 dans deux profils de navigateur distincts. Choisir 
 
 Le serveur envoie un ping WebSocket toutes les 15 secondes. Le client envoie aussi un message toutes les 5 secondes. Après 16 secondes sans réponse, il remplace la connexion et tente de récupérer l’état complet. Les tentatives sont espacées progressivement, jusqu’à environ 10 secondes. Le jeton de reprise aléatoire de 256 bits reste dans user://royale.cfg. Seule son empreinte est conservée sur le serveur. Effacer les données du navigateur ou changer de domaine fait perdre l’accès à cette session.
 
-Une coupure ne suspend pas les 30 secondes de réflexion. À expiration, le serveur choisit parole si possible, sinon abandon de la main. Il ne rejoue jamais automatiquement une mise. Le premier joueur connecté disponible reprend la fonction d’hôte. Avant lancement, une place déconnectée est libérée après 90 secondes. Après lancement elle reste réservée. Les salons entièrement hors ligne expirent après 24 h. Quand plus personne n’est connecté, le serveur diffère le traitement des actions jusqu’au retour d’un participant. Les horloges restent fondées sur le temps réel.
+Une coupure ne suspend pas les 30 secondes de réflexion. À expiration, le serveur choisit parole si possible, sinon abandon de la main. Il ne rejoue jamais automatiquement une mise. Le rôle de propriétaire reste fixe. Avant lancement, une place invitée déconnectée est libérée après 90 secondes. Après lancement elle reste réservée. Les salons entièrement hors ligne expirent après 24 h. Quand plus personne n’est connecté, le serveur diffère le traitement des actions jusqu’au retour d’un participant. Les horloges restent fondées sur le temps réel.
 
-Les fichiers JSON privés contiennent le paquet et les mains. Chaque mutation est écrite et synchronisée dans un fichier temporaire puis renommée avant diffusion. Protéger les sauvegardes et ne jamais exposer /data. Les journaux, le filtrage des origines et la limitation de débit ne remplacent pas un audit de sécurité. Le code à six caractères est une invitation à partager uniquement entre amis.
+Les fichiers JSON privés contiennent le paquet et les mains. Chaque mutation est écrite et synchronisée dans un fichier temporaire puis renommée avant diffusion. Protéger les sauvegardes et ne jamais exposer /data. Les journaux, le filtrage des origines et la limitation de débit ne remplacent pas un audit de sécurité. Le code à quatre chiffres est une invitation à partager uniquement entre amis.
 
 ## Architecture et réglages
 

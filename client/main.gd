@@ -63,17 +63,19 @@ func _ready():
  endpoint = cfg.get_value("p","url",endpoint)
  sound = cfg.get_value("p","sound",true)
  code = cfg.get_value("p","code","")
- token = cfg.get_value("p","token","")
+ var saved_token = cfg.get_value("p","token","")
  add_child(music)
  music.stream = SOUNDS[3]
  music.finished.connect(func(): music.play())
  if sound: music.play()
  menu()
  Engine.max_fps = 30 if quality == 0 else 60
- if token: connect_room("resume")
+ if saved_token:
+  menu("join")
+  toast("Ressaisis le code du salon pour reprendre ta place")
 
 func save():
- for pair in [["nick",nick],["skin",skin],["quality",quality],["url",endpoint],["sound",sound],["token",token],["code",code]]:
+ for pair in [["nick",nick],["skin",skin],["quality",quality],["url",endpoint],["sound",sound]]:
   cfg.set_value("p",pair[0],pair[1])
  cfg.save("user://royale.cfg")
  Engine.max_fps = 30 if quality == 0 else 60
@@ -172,7 +174,7 @@ func measure():
  compact=css.x<1150 or css.y<615 or portrait or OS.has_feature("mobile") or available.aspect()<1.55
  ui.rotation=PI/2 if portrait else 0
  ui.position=Vector2(size.x,0) if portrait else Vector2.ZERO
- var small=compact and view in ["home","table","lobby","join"]
+ var small=compact and view in ["home","table","lobby","join","owner"]
  logical=Vector2(1200,660) if small else Vector2(1600,900)
  var fit=Vector2(available.x/logical.x,available.y/logical.y)
  # Limit distortion on ultrawide devices and square tablets.
@@ -213,12 +215,27 @@ func toast(s):
 func menu(page="home"):
  view = page
  reset()
+ if page=="owner":
+  var cx=logical.x/2
+  var cy=logical.y/2
+  panel(cx-406,cy-293,812,586)
+  txt("Ouvrir une table",cx-380,cy-254,760,68,41,GOLD,true)
+  txt("Accès réservé au propriétaire",cx-380,cy-183,760,53,25,DIM)
+  var key_field=input("",cx-339,cy-100,678,87,8)
+  key_field.secret=true
+  key_field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
+  key_field.placeholder_text="Code privé à 8 chiffres"
+  key_field.text_submitted.connect(create_private.bind(key_field))
+  btn("Créer la table",cx-339,cy+19,678,86,func(): create_private(key_field.text,key_field),true,29)
+  btn("Retour",cx-339,cy+138,678,82,menu.bind("home"),false,25)
+  return
  if page=="join" and compact:
   panel(232,36,736,588)
   btn("‹ Retour",255,58,172,78,menu.bind("home"),false,25)
   txt("Rejoindre un salon",292,144,616,78,43,GOLD,true)
-  var entry=input("",322,244,556,86,6)
-  entry.placeholder_text="Code du salon"
+  var entry=input("",322,244,556,86,4)
+  entry.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
+  entry.placeholder_text="Code à 4 chiffres"
   entry.add_theme_font_size_override("font_size",34)
   entry.text_submitted.connect(join_room)
   btn("Rejoindre",322,358,556,91,func(): join_room(entry.text),true,30)
@@ -237,7 +254,7 @@ func menu(page="home"):
   actor(skin,1160,190,126)
   txt(nick,1170,223,275,44,28)
   txt("10 000 jetons",1170,271,275,32,18,DIM)
-  btn("Créer un salon",1030,374,418,70,func(): connect_room("create"),true,24)
+  btn("Créer un salon",1030,374,418,70,menu.bind("owner"),true,24)
   for j in range(4):
    btn(["Rejoindre un salon","Personnaliser mon personnage","Paramètres","Règles du poker"][j],1030,462+73*j,418,58,menu.bind(["join","profile","settings","rules"][j]))
   txt("2 – 10 JOUEURS      •      JETONS FICTIFS",1030,758,418,32,16,DIM)
@@ -256,8 +273,9 @@ func menu(page="home"):
    actor(j,x+71,y+4,124)
   btn("Valider",580,744,440,64,validate_profile,true)
  elif page=="join":
-  txt("Code à six caractères",400,251,800,45,24,DIM)
-  var field = input("",555,321,490,80,6)
+  txt("Code à 4 chiffres",400,251,800,45,24,DIM)
+  var field = input("",555,321,490,80,4)
+  field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
   field.grab_focus()
   btn("Rejoindre",555,430,490,68,func(): join_room(field.text),true)
   field.text_submitted.connect(join_room)
@@ -303,13 +321,29 @@ func toggle_sound(url):
  menu("settings")
 
 func join_room(s):
- code=s.strip_edges().to_upper()
- connect_room("join")
+ code=s.strip_edges()
+ if code.length()!=4 or not code.is_valid_int():
+  toast("Entre les quatre chiffres du salon")
+  return
+ if code==cfg.get_value("p","code",""):
+  token=cfg.get_value("p","token","")
+ connect_room("resume" if token else "join")
 
-func connect_room(a):
+func create_private(secret,field):
+ if secret.length()!=8:
+  toast("Saisis ton code privé à 8 chiffres")
+  return
+ if not endpoint.begins_with("wss://") and endpoint not in ["ws://localhost:8080","ws://127.0.0.1:8080"]:
+  toast("Connexion sécurisée WSS requise")
+  return
+ field.clear()
+ connect_room("create",secret)
+
+func connect_room(a,secret=""):
  if ws.get_ready_state()!=WebSocketPeer.STATE_CLOSED: ws.close()
  ws=WebSocketPeer.new()
  pending={"a":a,"name":nick,"code":code,"skin":skin,"token":token}
+ if a=="create": pending["ownerKey"]=secret
  last_packet=Time.get_ticks_msec()
  retry=last_packet+min(10000,1000*(1<<mini(4,attempts)))+randi_range(0,350)
  attempts+=1
@@ -325,6 +359,8 @@ func home():
  ws=WebSocketPeer.new()
  token=""
  code=""
+ cfg.set_value("p","token","")
+ cfg.set_value("p","code","")
  pending={}
  state={}
  muted=[]
@@ -361,11 +397,13 @@ func _process(_delta):
     continue
    if msg.has("error"):
     toast(msg.error)
-    if msg.error=="Session expirée": home()
+    if msg.error in ["Session expirée","Table fermée"]: home();toast(msg.error)
     continue
    if msg.has("token"):
     token=msg.token
     code=msg.code
+    cfg.set_value("p","token",token)
+    cfg.set_value("p","code",code)
     save()
     continue
    var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
@@ -707,7 +745,7 @@ func compact_home():
  actor(skin,743,30,112)
  txt(nick,816,53,332,58,32)
  txt("2 – 10 joueurs",816,110,332,40,23,DIM)
- btn("Créer un salon",668,185,476,82,connect_room.bind("create"),true,29)
+ btn("Créer un salon",668,185,476,82,menu.bind("owner"),true,29)
  for j in 4:
   btn(["Rejoindre un salon","Personnage","Paramètres","Règles du poker"][j],668,281+87*j,476,75,menu.bind(["join","profile","settings","rules"][j]),false,27)
 

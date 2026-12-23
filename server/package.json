@@ -3,7 +3,7 @@
     "ws": "^8.23.4"
   },
   "scripts": {
-    "start": "node server.js",
+    "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test"
   }
 }

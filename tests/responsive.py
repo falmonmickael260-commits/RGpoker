@@ -1,3 +1,4 @@
+import os
 from playwright.sync_api import sync_playwright
 import time,json
 with sync_playwright() as pw:
@@ -35,6 +36,10 @@ with sync_playwright() as pw:
  p.wait_for_timeout(6800)
  shot('menu')
  tap(620,136)
+ p.wait_for_timeout(800)
+ p.mouse.click(420,160)
+ p.keyboard.type(os.environ['OWNER_KEY'],delay=80)
+ p.mouse.click(420,234)
  until(lambda:states)
  p.evaluate("""code=>{
  window.friends=Array.from({length:9},(_,i)=>{

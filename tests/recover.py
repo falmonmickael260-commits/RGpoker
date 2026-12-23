@@ -1,3 +1,4 @@
+import os
 from playwright.sync_api import sync_playwright
 import time,json
 with sync_playwright() as pw:
@@ -23,6 +24,10 @@ with sync_playwright() as pw:
  p.goto('http://127.0.0.1:8080')
  p.wait_for_timeout(6500)
  p.mouse.click(735,182)
+ p.wait_for_timeout(800)
+ p.mouse.click(480,223)
+ p.keyboard.type(os.environ['OWNER_KEY'],delay=80)
+ p.mouse.click(480,320)
  def until(f,seconds=25):
   end=time.time()+seconds
   while not f():
@@ -36,6 +41,11 @@ with sync_playwright() as pw:
  assert states[-1]['me']==initial['me'] and states[-1]['code']==initial['code']
  print('recovered silent loss',flush=True)
  p.reload()
+ p.wait_for_timeout(8500)
+ assert len(links)==2
+ p.mouse.click(470,234)
+ p.keyboard.type(initial['code'],delay=80)
+ p.mouse.click(468,329)
  until(lambda:len(links)>2 and len(states)>2,35)
  assert states[-1]['code']==initial['code']
  print('recovered reload',flush=True)

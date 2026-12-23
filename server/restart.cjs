@@ -17,7 +17,7 @@ async function open(m){
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
 ;(async()=>{
- const a=await open({a:'create',name:'A',skin:1})
+ const a=await open({a:'create',ownerKey:process.env.OWNER_KEY,name:'A',skin:1})
  const code=a.s.code,b=await open({a:'join',name:'B',skin:2,code})
  a.sendMsg({a:'ready'});b.sendMsg({a:'ready'});await wait(250)
  a.sendMsg({a:'start'});await wait(300)

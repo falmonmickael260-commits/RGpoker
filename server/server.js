@@ -216,6 +216,9 @@ wss.on('connection',(w,req)=>{
 })
 setInterval(()=>{
  const now=Date.now()
+ // Expire rate-limit keys for IPs that never reconnect; socket keys are also
+ // removed on close, so transient traffic cannot grow this map forever.
+ for(const [key,entry] of rates)if(entry.end<now)rates.delete(key)
  for(const r of rooms.values()){
   if(r.g&&resumeDisconnectPause(r,now))sync(r)
   if(!r.users.some(online)){

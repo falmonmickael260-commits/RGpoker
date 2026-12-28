@@ -809,10 +809,12 @@ func _process(_delta):
   var g=state.g
   var t=g.get("paused",state.now+now-sync_time)
   var wait_ms=g.change-t
-  clock_label.text="Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"]
+  var reconnect_pause=g.has("disconnectPauseUntil")
+  var reconnect_left=maxi(0,int(g.get("disconnectPauseUntil",0)-(state.now+now-sync_time)))
+  clock_label.text=("PAUSE RECONNEXION • "+duration(reconnect_left)) if reconnect_pause else ("Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"])
   if is_instance_valid(action_time):
    var remains=g.until-t
-   action_time.text=duration(remains)
+   action_time.text=duration(reconnect_left) if reconnect_pause else duration(remains)
    if is_instance_valid(timer_fill):
     timer_fill.scale.x=clampf(remains/30000.0,0,1)
     if remains<5500: timer_fill.modulate=Color("ff6548")

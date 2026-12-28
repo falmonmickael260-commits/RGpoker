@@ -171,11 +171,15 @@ wss.on('connection',(w,req)=>{
   }else if(!r.g&&owned(r)&&i===0&&a==='remove'){
    const index=r.users.findIndex(x=>x.seat===m.seat)
    if(index<=0)return error('Siège inconnu')
-   const [guest]=r.users.splice(index,1)
+   const guest=r.users[index]
+   // A host may only expel a guest who has not confirmed readiness.
+   // Keep the lobby open: removing one inactive guest must not lock new entries.
+   if(guest.ready)return error('Expulsion refusée • ce joueur est déjà prêt')
+   r.users.splice(index,1)
    const peer=peers.get(guest.key)
    peers.delete(guest.key)
    if(peer){peer.send(JSON.stringify({error:'Accès retiré'}));peer.close()}
-   r.locked=true;r.chat=[];note(r,guest.name+' retiré • entrées verrouillées')
+   note(r,guest.name+' expulsé du salon par l’hôte')
   }else if(a==='ready'&&!r.g)u.ready=!u.ready
   else if(a==='start'&&!r.g&&owned(r)&&i===0&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
    r.g=game(r.users,Date.now(),{buy:r.buy,first:r.first});r.g.id=crypto.randomUUID();note(r,'Tournoi lancé')

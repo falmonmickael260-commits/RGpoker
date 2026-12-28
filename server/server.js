@@ -10,6 +10,7 @@ const signature=r=>crypto.createHmac('sha256',ownerKey).update(r.code+':'+r.user
 const owned=r=>enabled&&r.host===0&&r.ownerProof===signature(r)
 const rooms=new Map(),peers=new Map(),rates=new Map()
 const LOBBY_RECONNECT_MS=10*60*1000
+const DISCONNECT_GRACE_MS=Math.max(1000,Number(process.env.DISCONNECT_GRACE_MS)||60000)
 const unreadableCodes=new Set()
 for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.test(x))){
  let r
@@ -26,15 +27,15 @@ const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
 const online=u=>peers.get(u.key)?.readyState===1
 function snapshot(r,i){
  const g=r.g, now=Date.now()
- const s={now,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const s={now,locked:!!r.locked,buy:r.buy||20000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
  if(!g)return s
  const {deck,ps,...state}=g
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
- const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/420000)
+ const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/240000)
  const mine=ps[i]
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
  s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
-  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*420000,
+  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*240000,
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?legal(g):null}
  return s
 }
@@ -78,6 +79,28 @@ function limit(key,max,period=10000){
  return ++x.n>max
 }
 function note(r,text,i=-1){r.chat.push({text,i});r.chat=r.chat.slice(-30)}
+function pauseForDisconnect(r,now=Date.now()){
+ const g=r.g
+ if(!g||g.phase==='end'||g.breakUntil)return false
+ if(g.disconnectPauseUntil){
+  g.disconnectPauseUntil=Math.max(g.disconnectPauseUntil,now+DISCONNECT_GRACE_MS)
+  return true
+ }
+ // Do not override a pause explicitly requested by the host.
+ if(g.paused||!pause(g,now))return false
+ g.disconnectPauseUntil=now+DISCONNECT_GRACE_MS
+ note(r,'Pause automatique • délai de reconnexion')
+ return true
+}
+function resumeDisconnectPause(r,now=Date.now()){
+ const g=r.g
+ if(!g?.disconnectPauseUntil||!g.paused)return false
+ if(now<g.disconnectPauseUntil&&r.users.some(u=>!online(u)))return false
+ if(!pause(g,now))return false
+ delete g.disconnectPauseUntil
+ note(r,'Le tournoi reprend')
+ return true
+}
 wss.on('connection',(w,req)=>{
  const ip=process.env.RAILWAY_ENVIRONMENT_ID && req.headers['x-real-ip'] || req.socket.remoteAddress
  if(wss.clients.size>500||limit(ip,100)||process.env.ORIGIN&&req.headers.origin&&req.headers.origin!==process.env.ORIGIN)return w.close()
@@ -120,7 +143,7 @@ wss.on('connection',(w,req)=>{
     if(a==='create')room.ownerProof=signature(room)
     w.send(JSON.stringify({token,code:room.code}))
    }
-   clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
+   clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);if(r.g)resumeDisconnectPause(r,Date.now());note(r,u.name+' rejoint la table');sync(r);return
   }
   if(peers.get(u.key)!==w)return
   if(r.g&&clearLegacyBreak(r.g,Date.now()))sync(r)
@@ -131,15 +154,15 @@ wss.on('connection',(w,req)=>{
    const pong={pong:Date.now()}
    if(Number.isSafeInteger(m.echo))pong.echo=m.echo
    w.send(JSON.stringify(pong))
-   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/420000))w.send(JSON.stringify(snapshot(r,i)))
+   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/240000))w.send(JSON.stringify(snapshot(r,i)))
    return
   }
   if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
-  else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
+  else if(a==='pause'&&r.g&&!r.g.disconnectPauseUntil&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
    note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
   }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
    if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
-   if(m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+   if(m.buy!==(r.buy||20000)||m.first!==(r.first||0)){
     r.users.forEach(x=>x.ready=false)
     r.buy=m.buy;r.first=m.first
     note(r,'Nouveaux réglages • confirmez à nouveau')
@@ -148,11 +171,15 @@ wss.on('connection',(w,req)=>{
   }else if(!r.g&&owned(r)&&i===0&&a==='remove'){
    const index=r.users.findIndex(x=>x.seat===m.seat)
    if(index<=0)return error('Siège inconnu')
-   const [guest]=r.users.splice(index,1)
+   const guest=r.users[index]
+   // A host may only expel a guest who has not confirmed readiness.
+   // Keep the lobby open: removing one inactive guest must not lock new entries.
+   if(guest.ready)return error('Expulsion refusée • ce joueur est déjà prêt')
+   r.users.splice(index,1)
    const peer=peers.get(guest.key)
    peers.delete(guest.key)
    if(peer){peer.send(JSON.stringify({error:'Accès retiré'}));peer.close()}
-   r.locked=true;r.chat=[];note(r,guest.name+' retiré • entrées verrouillées')
+   note(r,guest.name+' expulsé du salon par l’hôte')
   }else if(a==='ready'&&!r.g)u.ready=!u.ready
   else if(a==='start'&&!r.g&&owned(r)&&i===0&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
    r.g=game(r.users,Date.now(),{buy:r.buy,first:r.first});r.g.id=crypto.randomUUID();note(r,'Tournoi lancé')
@@ -185,14 +212,19 @@ wss.on('connection',(w,req)=>{
   sync(r)
  })
  w.on('close',()=>{
+  // The per-socket rate-limit entry must not keep closed WebSockets alive.
+  rates.delete(w)
   if(!u||peers.get(u.key)!==w)return
-  if(u===r.users[0]&&r.g?.paused&&!r.g.breakUntil){pause(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
-  peers.delete(u.key);u.ready=false;u.off=Date.now();note(r,u.name+' hors ligne');sync(r)
+  peers.delete(u.key);u.ready=false;u.off=Date.now();if(r.g)pauseForDisconnect(r,u.off);note(r,u.name+' hors ligne');sync(r)
  })
 })
 setInterval(()=>{
  const now=Date.now()
+ // Expire rate-limit keys for IPs that never reconnect; socket keys are also
+ // removed on close, so transient traffic cannot grow this map forever.
+ for(const [key,entry] of rates)if(entry.end<now)rates.delete(key)
  for(const r of rooms.values()){
+  if(r.g&&resumeDisconnectPause(r,now))sync(r)
   if(!r.users.some(online)){
    if(now-r.saved>86400000){rooms.delete(r.code);fs.rmSync(dir+'/'+r.code+'.json',{force:true})}
    continue

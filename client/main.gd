@@ -383,7 +383,7 @@ func menu(page="home"):
   btn("Dos   ·   "+BACKS[backs],824,605,396,70,customize.bind(false,url),false,21)
   btn("Enregistrer",570,722,460,68,func(): set_url(url.text),true)
  else:
-  var lines = ["Même capital pour tous, 10 000 par défaut. Aucun rachat.","Blindes toutes les 7 min.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
+  var lines = ["Même capital pour tous, 20 000 par défaut. Aucun rachat.","Blindes toutes les 4 min.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
 # Use a real HTML input for entry and profile fields on Web. Unlike the
@@ -764,6 +764,15 @@ func _process(_delta):
   if state.has("g") and view=="table": table_view()
  # A state request is ordered after the bet on the same WebSocket. It repairs
  # an absent snapshot safely without ever repeating a financial/game action.
+ # If every acknowledgement/snapshot was lost, release the local lock after
+ # 12 seconds; the server's sequence check still rejects any stale duplicate.
+ if pending_bet and now-int(pending_bet.get("sent_at",now))>=12000:
+  pending_bet={}
+  bet_sync_at=0
+  if ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
+   send({"a":"state"})
+  update_bet_controls()
+  toast("Réponse du serveur retardée • table resynchronisée")
  if pending_bet and now>=bet_sync_at and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
   send({"a":"state"})
   bet_sync_at=now+3000
@@ -809,14 +818,16 @@ func _process(_delta):
   var g=state.g
   var t=g.get("paused",state.now+now-sync_time)
   var wait_ms=g.change-t
-  clock_label.text="Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"]
+  var reconnect_pause=g.has("disconnectPauseUntil")
+  var reconnect_left=maxi(0,int(g.get("disconnectPauseUntil",0)-(state.now+now-sync_time)))
+  clock_label.text=("PAUSE RECONNEXION • "+duration(reconnect_left)) if reconnect_pause else ("Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"])
   if is_instance_valid(action_time):
    var remains=g.until-t
-   action_time.text=duration(remains)
+   action_time.text=duration(reconnect_left) if reconnect_pause else duration(remains)
    if is_instance_valid(timer_fill):
-    timer_fill.scale.x=clampf(remains/30000.0,0,1)
-    if remains<5500: timer_fill.modulate=Color("ff6548")
-   if g.legal and remains<5100 and remains>0 and not warned:
+    timer_fill.scale.x=clampf(reconnect_left/60000.0,0,1) if reconnect_pause else clampf(remains/30000.0,0,1)
+    timer_fill.modulate=Color("7fe8bd") if reconnect_pause else (Color("ff6548") if remains<5500 else Color("efcc86"))
+   if not reconnect_pause and g.legal and remains<5100 and remains>0 and not warned:
     warned=true
     fx(4)
     buzz(160)
@@ -1111,7 +1122,7 @@ func bet_move(a,n,game_id,seq):
  if not send({"a":a,"n":n,"seq":seq,"id":game_id}):
   toast("Connexion interrompue, réessaie")
   return
- pending_bet={"id":game_id,"seq":seq}
+ pending_bet={"id":game_id,"seq":seq,"sent_at":Time.get_ticks_msec()}
  bet_sync_at=Time.get_ticks_msec()+2500
  update_bet_controls()
 
@@ -1399,7 +1410,7 @@ func cycle_ambient(url):
 
 func lobby_tools(x,y,w,h):
  var small=[10,20,30,50][int(state.get("first",0))]
- var caption="%d jetons   ·   %d/%d"%[state.get("buy",10000),small,2*small]
+ var caption="%d jetons   ·   %d/%d"%[state.get("buy",20000),small,2*small]
  var title="Entrées fermées" if state.get("locked",false) else "%d / 10 joueurs"%state.users.size()
  if state.me==state.host:
   btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + "%d / 10"%state.users.size()+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
@@ -1430,14 +1441,20 @@ func manage():
  if selected_guest!="":
   var users=state.users.filter(func(u):return u.seat==selected_guest)
   if users:
-   txt("Retirer "+users[0].name+" et verrouiller les entrées ?",x+30,y+323,986,78,26)
+   txt("Expulser "+users[0].name+" du salon ?",x+30,y+323,986,78,26)
    btn("Annuler",x+125,y+427,350,85,select_guest.bind(""),false,24)
    btn("Retirer",x+565,y+427,350,85,remove_guest,true,24)
    return
- txt("Sélectionne un invité pour le retirer avant le départ",x+20,y+306,1006,47,21,GOLD)
+ txt("Joueurs inactifs • pas encore prêts",x+20,y+306,1006,47,21,GOLD)
+ var inactive_count=0
  for j in state.users.size()-1:
   var guest=state.users[j+1]
-  btn(guest.name,x+22+j%3*336,y+355+int(j/3)*72,328,66,select_guest.bind(guest.seat),false,23)
+  if not guest.ready:
+   var status="Hors ligne" if not guest.on else "Pas prêt"
+   btn(guest.name+"  •  "+status,x+22+(inactive_count%3)*336,y+355+int(inactive_count/3)*72,328,66,select_guest.bind(guest.seat),false,21)
+   inactive_count+=1
+ if inactive_count==0:
+  txt("Aucun joueur inactif à expulser.",x+22,y+365,1002,64,23,DIM)
 
 func select_guest(id):
  selected_guest=id

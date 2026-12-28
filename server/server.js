@@ -209,7 +209,6 @@ wss.on('connection',(w,req)=>{
  })
  w.on('close',()=>{
   if(!u||peers.get(u.key)!==w)return
-  if(u===r.users[0]&&r.g?.paused&&!r.g.breakUntil){pause(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
   peers.delete(u.key);u.ready=false;u.off=Date.now();if(r.g)pauseForDisconnect(r,u.off);note(r,u.name+' hors ligne');sync(r)
  })
 })

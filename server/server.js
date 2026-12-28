@@ -27,15 +27,15 @@ const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
 const online=u=>peers.get(u.key)?.readyState===1
 function snapshot(r,i){
  const g=r.g, now=Date.now()
- const s={now,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const s={now,locked:!!r.locked,buy:r.buy||20000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
  if(!g)return s
  const {deck,ps,...state}=g
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
- const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/420000)
+ const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/240000)
  const mine=ps[i]
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
  s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
-  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*420000,
+  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*240000,
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?legal(g):null}
  return s
 }
@@ -154,7 +154,7 @@ wss.on('connection',(w,req)=>{
    const pong={pong:Date.now()}
    if(Number.isSafeInteger(m.echo))pong.echo=m.echo
    w.send(JSON.stringify(pong))
-   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/420000))w.send(JSON.stringify(snapshot(r,i)))
+   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/240000))w.send(JSON.stringify(snapshot(r,i)))
    return
   }
   if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)

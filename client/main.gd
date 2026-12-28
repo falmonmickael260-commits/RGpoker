@@ -1441,7 +1441,7 @@ func manage():
  if selected_guest!="":
   var users=state.users.filter(func(u):return u.seat==selected_guest)
   if users:
-   txt("Retirer "+users[0].name+" et verrouiller les entrées ?",x+30,y+323,986,78,26)
+   txt("Expulser "+users[0].name+" du salon ?",x+30,y+323,986,78,26)
    btn("Annuler",x+125,y+427,350,85,select_guest.bind(""),false,24)
    btn("Retirer",x+565,y+427,350,85,remove_guest,true,24)
    return

@@ -208,6 +208,8 @@ wss.on('connection',(w,req)=>{
   sync(r)
  })
  w.on('close',()=>{
+  // The per-socket rate-limit entry must not keep closed WebSockets alive.
+  rates.delete(w)
   if(!u||peers.get(u.key)!==w)return
   peers.delete(u.key);u.ready=false;u.off=Date.now();if(r.g)pauseForDisconnect(r,u.off);note(r,u.name+' hors ligne');sync(r)
  })

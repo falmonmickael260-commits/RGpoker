@@ -10,7 +10,6 @@ const signature=r=>crypto.createHmac('sha256',ownerKey).update(r.code+':'+r.user
 const owned=r=>enabled&&r.host===0&&r.ownerProof===signature(r)
 const rooms=new Map(),peers=new Map(),rates=new Map()
 const LOBBY_RECONNECT_MS=10*60*1000
-const DISCONNECT_GRACE_MS=Math.max(1000,Number(process.env.DISCONNECT_GRACE_MS)||60000)
 const unreadableCodes=new Set()
 for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.test(x))){
  let r
@@ -83,7 +82,7 @@ function pauseForDisconnect(r,now=Date.now()){
  const g=r.g
  if(!g||g.phase==='end'||g.breakUntil)return false
  if(g.disconnectPauseUntil){
-  g.disconnectPauseUntil=Math.max(g.disconnectPauseUntil,now+DISCONNECT_GRACE_MS)
+  return true
   return true
  }
  // Do not override a pause explicitly requested by the host.
@@ -95,7 +94,7 @@ function pauseForDisconnect(r,now=Date.now()){
 function resumeDisconnectPause(r,now=Date.now()){
  const g=r.g
  if(!g?.disconnectPauseUntil||!g.paused)return false
- if(now<g.disconnectPauseUntil&&r.users.some(u=>!online(u)))return false
+ if(r.users.some(u=>!online(u)))return false
  if(!pause(g,now))return false
  delete g.disconnectPauseUntil
  note(r,'Le tournoi reprend')

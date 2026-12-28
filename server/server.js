@@ -78,28 +78,6 @@ function limit(key,max,period=10000){
  return ++x.n>max
 }
 function note(r,text,i=-1){r.chat.push({text,i});r.chat=r.chat.slice(-30)}
-function pauseForDisconnect(r,now=Date.now()){
- const g=r.g
- if(!g||g.phase==='end'||g.breakUntil)return false
- if(g.disconnectPauseUntil){
-  return true
-  return true
- }
- // Do not override a pause explicitly requested by the host.
- if(g.paused||!pause(g,now))return false
- g.disconnectPauseUntil=now+DISCONNECT_GRACE_MS
- note(r,'Pause automatique • délai de reconnexion')
- return true
-}
-function resumeDisconnectPause(r,now=Date.now()){
- const g=r.g
- if(!g?.disconnectPauseUntil||!g.paused)return false
- if(r.users.some(u=>!online(u)))return false
- if(!pause(g,now))return false
- delete g.disconnectPauseUntil
- note(r,'Le tournoi reprend')
- return true
-}
 wss.on('connection',(w,req)=>{
  const ip=process.env.RAILWAY_ENVIRONMENT_ID && req.headers['x-real-ip'] || req.socket.remoteAddress
  if(wss.clients.size>500||limit(ip,100)||process.env.ORIGIN&&req.headers.origin&&req.headers.origin!==process.env.ORIGIN)return w.close()
@@ -142,7 +120,7 @@ wss.on('connection',(w,req)=>{
     if(a==='create')room.ownerProof=signature(room)
     w.send(JSON.stringify({token,code:room.code}))
    }
-   clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);if(r.g)resumeDisconnectPause(r,Date.now());note(r,u.name+' rejoint la table');sync(r);return
+   clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
   }
   if(peers.get(u.key)!==w)return
   if(r.g&&clearLegacyBreak(r.g,Date.now()))sync(r)
@@ -214,7 +192,7 @@ wss.on('connection',(w,req)=>{
   // The per-socket rate-limit entry must not keep closed WebSockets alive.
   rates.delete(w)
   if(!u||peers.get(u.key)!==w)return
-  peers.delete(u.key);u.ready=false;u.off=Date.now();if(r.g)pauseForDisconnect(r,u.off);note(r,u.name+' hors ligne');sync(r)
+  peers.delete(u.key);u.ready=false;u.off=Date.now();note(r,u.name+' hors ligne');sync(r)
  })
 })
 setInterval(()=>{
@@ -223,7 +201,6 @@ setInterval(()=>{
  // removed on close, so transient traffic cannot grow this map forever.
  for(const [key,entry] of rates)if(entry.end<now)rates.delete(key)
  for(const r of rooms.values()){
-  if(r.g&&resumeDisconnectPause(r,now))sync(r)
   if(!r.users.some(online)){
    if(now-r.saved>86400000){rooms.delete(r.code);fs.rmSync(dir+'/'+r.code+'.json',{force:true})}
    continue

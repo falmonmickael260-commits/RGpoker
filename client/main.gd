@@ -816,9 +816,9 @@ func _process(_delta):
    var remains=g.until-t
    action_time.text=duration(reconnect_left) if reconnect_pause else duration(remains)
    if is_instance_valid(timer_fill):
-    timer_fill.scale.x=clampf(remains/30000.0,0,1)
-    if remains<5500: timer_fill.modulate=Color("ff6548")
-   if g.legal and remains<5100 and remains>0 and not warned:
+    timer_fill.scale.x=clampf(reconnect_left/60000.0,0,1) if reconnect_pause else clampf(remains/30000.0,0,1)
+    timer_fill.modulate=Color("7fe8bd") if reconnect_pause else (Color("ff6548") if remains<5500 else Color("efcc86"))
+   if not reconnect_pause and g.legal and remains<5100 and remains>0 and not warned:
     warned=true
     fx(4)
     buzz(160)

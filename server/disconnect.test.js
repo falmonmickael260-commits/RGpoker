@@ -6,7 +6,7 @@ const {once}=require('node:events')
 const WS=require('ws')
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
-test('a disconnect pauses the tournament, resumes on return, and expires after the grace period',async t=>{
+test('a disconnect pauses the tournament until every player reconnects',async t=>{
  const dir=fs.mkdtempSync('rgpoker-disconnect-')
  const ownerKey=String(require('node:crypto').randomInt(10000000,100000000))
  let child
@@ -56,7 +56,7 @@ test('a disconnect pauses the tournament, resumes on return, and expires after t
  guest.close()
  await wait(()=>owner.s.g?.disconnectPauseUntil&&owner.s.g.paused)
  const firstPauseUntil=owner.s.g.disconnectPauseUntil
- assert.ok(firstPauseUntil>Date.now())
+ assert.equal(firstPauseUntil,true)
  assert.equal(owner.s.g.id,hand)
 
  const returned=await connect({a:'resume',code:owner.s.code,token:guest.token})
@@ -67,8 +67,12 @@ test('a disconnect pauses the tournament, resumes on return, and expires after t
 
  returned.close()
  await wait(()=>owner.s.g?.disconnectPauseUntil&&owner.s.g.paused)
- await wait(()=>owner.s.g&&!owner.s.g.disconnectPauseUntil&&!owner.s.g.paused,4000)
- assert.equal(owner.s.g.id,hand,'grace-period expiry must not restart or discard the hand')
+ await sleep(1600)
+ assert.ok(owner.s.g?.paused,'the tournament must remain paused while a player is offline')
+ assert.ok(owner.s.g?.disconnectPauseUntil,'the automatic pause must remain active')
+ const returnedAgain=await connect({a:'resume',code:owner.s.code,token:guest.token})
+ await wait(()=>owner.s.g&&!owner.s.g.disconnectPauseUntil&&!owner.s.g.paused&&returnedAgain.s.g&&!returnedAgain.s.g.paused)
+ assert.equal(owner.s.g.id,hand,'reconnection must resume the same hand')
 })
 
 test('the host can expel an unready lobby guest without locking the lobby',async t=>{

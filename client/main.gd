@@ -1445,10 +1445,16 @@ func manage():
    btn("Annuler",x+125,y+427,350,85,select_guest.bind(""),false,24)
    btn("Retirer",x+565,y+427,350,85,remove_guest,true,24)
    return
- txt("Sélectionne un invité pour le retirer avant le départ",x+20,y+306,1006,47,21,GOLD)
+ txt("Joueurs inactifs • pas encore prêts",x+20,y+306,1006,47,21,GOLD)
+ var inactive_count=0
  for j in state.users.size()-1:
   var guest=state.users[j+1]
-  btn(guest.name,x+22+j%3*336,y+355+int(j/3)*72,328,66,select_guest.bind(guest.seat),false,23)
+  if not guest.ready:
+   var status="Hors ligne" if not guest.on else "Pas prêt"
+   btn(guest.name+"  •  "+status,x+22+(inactive_count%3)*336,y+355+int(inactive_count/3)*72,328,66,select_guest.bind(guest.seat),false,21)
+   inactive_count+=1
+ if inactive_count==0:
+  txt("Aucun joueur inactif à expulser.",x+22,y+365,1002,64,23,DIM)
 
 func select_guest(id):
  selected_guest=id

@@ -10,6 +10,7 @@ const signature=r=>crypto.createHmac('sha256',ownerKey).update(r.code+':'+r.user
 const owned=r=>enabled&&r.host===0&&r.ownerProof===signature(r)
 const rooms=new Map(),peers=new Map(),rates=new Map()
 const LOBBY_RECONNECT_MS=10*60*1000
+const DISCONNECT_GRACE_MS=Math.max(1000,Number(process.env.DISCONNECT_GRACE_MS)||60000)
 const unreadableCodes=new Set()
 for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.test(x))){
  let r
@@ -78,6 +79,28 @@ function limit(key,max,period=10000){
  return ++x.n>max
 }
 function note(r,text,i=-1){r.chat.push({text,i});r.chat=r.chat.slice(-30)}
+function pauseForDisconnect(r,now=Date.now()){
+ const g=r.g
+ if(!g||g.phase==='end'||g.breakUntil)return false
+ if(g.disconnectPauseUntil){
+  g.disconnectPauseUntil=Math.max(g.disconnectPauseUntil,now+DISCONNECT_GRACE_MS)
+  return true
+ }
+ // Do not override a pause explicitly requested by the host.
+ if(g.paused||!pause(g,now))return false
+ g.disconnectPauseUntil=now+DISCONNECT_GRACE_MS
+ note(r,'Pause automatique • délai de reconnexion')
+ return true
+}
+function resumeDisconnectPause(r,now=Date.now()){
+ const g=r.g
+ if(!g?.disconnectPauseUntil||!g.paused)return false
+ if(now<g.disconnectPauseUntil&&r.users.some(u=>!online(u)))return false
+ if(!pause(g,now))return false
+ delete g.disconnectPauseUntil
+ note(r,'Le tournoi reprend')
+ return true
+}
 wss.on('connection',(w,req)=>{
  const ip=process.env.RAILWAY_ENVIRONMENT_ID && req.headers['x-real-ip'] || req.socket.remoteAddress
  if(wss.clients.size>500||limit(ip,100)||process.env.ORIGIN&&req.headers.origin&&req.headers.origin!==process.env.ORIGIN)return w.close()
@@ -120,7 +143,7 @@ wss.on('connection',(w,req)=>{
     if(a==='create')room.ownerProof=signature(room)
     w.send(JSON.stringify({token,code:room.code}))
    }
-   clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
+   clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);if(r.g)resumeDisconnectPause(r,Date.now());note(r,u.name+' rejoint la table');sync(r);return
   }
   if(peers.get(u.key)!==w)return
   if(r.g&&clearLegacyBreak(r.g,Date.now()))sync(r)
@@ -135,7 +158,7 @@ wss.on('connection',(w,req)=>{
    return
   }
   if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
-  else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
+  else if(a==='pause'&&r.g&&!r.g.disconnectPauseUntil&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
    note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
   }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
    if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
@@ -187,12 +210,13 @@ wss.on('connection',(w,req)=>{
  w.on('close',()=>{
   if(!u||peers.get(u.key)!==w)return
   if(u===r.users[0]&&r.g?.paused&&!r.g.breakUntil){pause(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
-  peers.delete(u.key);u.ready=false;u.off=Date.now();note(r,u.name+' hors ligne');sync(r)
+  peers.delete(u.key);u.ready=false;u.off=Date.now();if(r.g)pauseForDisconnect(r,u.off);note(r,u.name+' hors ligne');sync(r)
  })
 })
 setInterval(()=>{
  const now=Date.now()
  for(const r of rooms.values()){
+  if(r.g&&resumeDisconnectPause(r,now))sync(r)
   if(!r.users.some(online)){
    if(now-r.saved>86400000){rooms.delete(r.code);fs.rmSync(dir+'/'+r.code+'.json',{force:true})}
    continue

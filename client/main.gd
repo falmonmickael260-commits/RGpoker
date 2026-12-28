@@ -764,6 +764,15 @@ func _process(_delta):
   if state.has("g") and view=="table": table_view()
  # A state request is ordered after the bet on the same WebSocket. It repairs
  # an absent snapshot safely without ever repeating a financial/game action.
+ # If every acknowledgement/snapshot was lost, release the local lock after
+ # 12 seconds; the server's sequence check still rejects any stale duplicate.
+ if pending_bet and now-int(pending_bet.get("sent_at",now))>=12000:
+  pending_bet={}
+  bet_sync_at=0
+  if ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
+   send({"a":"state"})
+  update_bet_controls()
+  toast("Réponse du serveur retardée • table resynchronisée")
  if pending_bet and now>=bet_sync_at and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
   send({"a":"state"})
   bet_sync_at=now+3000
@@ -1113,7 +1122,7 @@ func bet_move(a,n,game_id,seq):
  if not send({"a":a,"n":n,"seq":seq,"id":game_id}):
   toast("Connexion interrompue, réessaie")
   return
- pending_bet={"id":game_id,"seq":seq}
+ pending_bet={"id":game_id,"seq":seq,"sent_at":Time.get_ticks_msec()}
  bet_sync_at=Time.get_ticks_msec()+2500
  update_bet_controls()
 

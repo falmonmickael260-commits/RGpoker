@@ -162,7 +162,7 @@ wss.on('connection',(w,req)=>{
    note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
   }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
    if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
-   if(m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+   if(m.buy!==(r.buy||20000)||m.first!==(r.first||0)){
     r.users.forEach(x=>x.ready=false)
     r.buy=m.buy;r.first=m.first
     note(r,'Nouveaux réglages • confirmez à nouveau')

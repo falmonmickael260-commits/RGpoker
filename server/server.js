@@ -1,6 +1,6 @@
 const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
 const {WebSocketServer}=require('ws')
-const {game,act,legal,tick,pots,blind,best,pause,clearLegacyBreak}=require('./engine')
+const {game,act,legal,tick,pots,blind,best,pause,clearLegacyBreak,clearLegacyDisconnectPause}=require('./engine')
 const dir=process.env.DATA_DIR||'./data'
 fs.mkdirSync(dir,{recursive:true})
 if(process.getuid?.()===0&&dir==="/data"){fs.chownSync(dir,1000,1000);process.setgroups([]);process.setgid(1000);process.setuid(1000)}
@@ -17,6 +17,7 @@ for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.
   r=JSON.parse(fs.readFileSync(dir+'/'+file))
   if(!r||!Array.isArray(r.users)||!r.users.length||!r.users.every(u=>u&&typeof u.key==='string')||!Array.isArray(r.chat)||r.code+'.json'!==file)throw Error('Invalid room')
  }catch(e){unreadableCodes.add(file.slice(0,-5));console.warn('Salon illisible, conservé sur disque:',file,e.message);continue}
+ if(r.g&&clearLegacyDisconnectPause(r.g,Date.now()))console.warn('Ancienne pause de déconnexion supprimée:',r.code)
  // Old rooms may finish their current tournament but cannot start another.
  if(!owned(r)&&!r.g)continue
  for(const u of r.users){u.off=Date.now();u.seat??=crypto.randomUUID()}
@@ -123,7 +124,7 @@ wss.on('connection',(w,req)=>{
    clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
   }
   if(peers.get(u.key)!==w)return
-  if(r.g&&clearLegacyBreak(r.g,Date.now()))sync(r)
+  if(r.g&&(clearLegacyBreak(r.g,Date.now())||clearLegacyDisconnectPause(r.g,Date.now())))sync(r)
   const i=r.users.indexOf(u)
   if(a==='state')return w.send(JSON.stringify({...snapshot(r,i),stateReply:true}))
   if(a==='ping'){
@@ -135,7 +136,7 @@ wss.on('connection',(w,req)=>{
    return
   }
   if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
-  else if(a==='pause'&&r.g&&!r.g.disconnectPauseUntil&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
+  else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
    note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
   }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
    if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')

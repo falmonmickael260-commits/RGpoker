@@ -179,6 +179,21 @@ function clearLegacyBreak(g,now){
  g.seq++
  return true
 }
+// Remove automatic disconnect-pause state left by older server versions.
+function clearLegacyDisconnectPause(g,now){
+ if(!Object.prototype.hasOwnProperty.call(g,'disconnectPauseUntil'))return false
+ const pausedAt=Number(g.paused)
+ if(Number.isFinite(pausedAt)&&pausedAt>0){
+  const elapsed=Math.max(0,now-pausedAt)
+  g.start+=elapsed
+  g.until+=elapsed
+ }
+ delete g.disconnectPauseUntil
+ delete g.paused
+ g.seq++
+ g.log.push('Reprise automatique supprimée')
+ return true
+}
 function pause(g,now){
  if(g.phase==='end'||g.breakUntil)return false
  if(g.paused){
@@ -208,4 +223,4 @@ function tick(g,now){
  if(g.phase==='play')return act(g,g.turn,g.seq,legal(g).call?'fold':'check',0,now,true)
  return false
 }
-module.exports={clearLegacyBreak,pause,game,act,legal,tick,pots,deck,five,best,blind,settle,deal}
+module.exports={clearLegacyBreak,clearLegacyDisconnectPause,pause,game,act,legal,tick,pots,deck,five,best,blind,settle,deal}

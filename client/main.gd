@@ -818,13 +818,12 @@ func _process(_delta):
   var g=state.g
   var t=g.get("paused",state.now+now-sync_time)
   var wait_ms=g.change-t
-  var reconnect_pause=g.has("disconnectPauseUntil")
-  clock_label.text=("PAUSE • EN ATTENTE DES JOUEURS") if reconnect_pause else ("Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"])
+  clock_label.text="Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"]
   if is_instance_valid(action_time):
    var remains=g.until-t
-   action_time.text="…" if reconnect_pause else duration(remains)
+   action_time.text=duration(remains)
    if is_instance_valid(timer_fill):
-    timer_fill.scale.x=clampf(reconnect_left/60000.0,0,1) if reconnect_pause else clampf(remains/30000.0,0,1)
+    timer_fill.scale.x=clampf(remains/30000.0,0,1)
     timer_fill.modulate=Color("7fe8bd") if reconnect_pause else (Color("ff6548") if remains<5500 else Color("efcc86"))
    if not reconnect_pause and g.legal and remains<5100 and remains>0 and not warned:
     warned=true

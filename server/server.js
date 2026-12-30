@@ -124,7 +124,7 @@ wss.on('connection',(w,req)=>{
    clearTimeout(authTimer);r=room;if(r.g)clearLegacyBreak(r.g,Date.now());peers.set(u.key,w);note(r,u.name+' rejoint la table');sync(r);return
   }
   if(peers.get(u.key)!==w)return
-  if(r.g&&(clearLegacyBreak(r.g,Date.now())||clearLegacyDisconnectPause(r.g,Date.now())))sync(r)
+  if(r.g){const now=Date.now();const legacyBreak=clearLegacyBreak(r.g,now);const legacyDisconnect=clearLegacyDisconnectPause(r.g,now);if(legacyBreak||legacyDisconnect)sync(r)}
   const i=r.users.indexOf(u)
   if(a==='state')return w.send(JSON.stringify({...snapshot(r,i),stateReply:true}))
   if(a==='ping'){

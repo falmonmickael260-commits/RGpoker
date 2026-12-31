@@ -50,6 +50,12 @@ Ton chronomètre continue en cas de coupure. À l’expiration, le serveur fait 
 
 Seul l’hôte peut mettre le tournoi en pause. Sa déconnexion pendant une pause manuelle entraîne la reprise. Avant la toute première distribution, une déconnexion pendant le compte à rebours ramène le groupe au salon.
 
+## Son pendant une main
+
+Appuie sur le haut-parleur à côté de **Tournoi** pour couper ou réactiver le son sur ton appareil. Le chronomètre continue. Les autres joueurs gardent leurs propres réglages.
+
+Pour entendre uniquement les alertes de ton tour et de fin de temps, ouvre **Tournoi → Audio**. Laisse le son activé, choisis **Silence** pour l’ambiance, désactive les bruitages et garde les alertes de tour. Les vibrations sont indépendantes.
+
 ## Options de tournoi
 
 Turbo et Hyper Turbo raccourcissent les niveaux. Deep Stack augmente le capital initial. Heads-up limite le salon à deux joueurs. Le Sit & Go démarre quand la table est pleine et tous les participants prêts. Bounty attribue des points virtuels pour les éliminations. Freezeout interdit les recaves et l’add-on.

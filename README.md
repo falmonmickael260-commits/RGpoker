@@ -127,6 +127,8 @@ Le client recalcule la disposition lors des changements de taille. Le mode compa
 
 Sur la table Club, le montant doré sous le pseudo est le capital restant. Une pile et un montant sur le tapis indiquent la mise du tour en cours. Chat et Tournoi ouvrent des panneaux refermables avec le même bouton. Les commandes restent en bas. Le raccourci Tapis sélectionne le montant et la relance se confirme séparément.
 
+Le haut-parleur à gauche de **Tournoi** coupe ou réactive le son sans fermer la table. **Tournoi → Audio** permet de choisir l’ambiance, son volume, les bruitages, les alertes et les vibrations. Le navigateur ou l’application mémorise ces choix localement.
+
 Depuis la racine, lancer `python tests/responsive.py` avec le serveur local actif, Chromium, Pillow et Playwright Python. Le test ouvre un salon avec neuf autres clients, vérifie le tapis bleu sur cinq formats pendant la main puis actionne la relance tactile. Il écrit les captures dans /tmp/royale-*.png. Les essais dans Chromium ne remplacent pas une validation sur appareil physique.
 
 

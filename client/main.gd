@@ -63,6 +63,11 @@ var slow_frames=0
 var cache_table=false
 var next_hud_tick=0
 var sound = true
+var effects_enabled=true
+var alerts_enabled=true
+var sound_icon
+var audio_buttons={}
+const TOURNAMENT_TABS=["stats","history","log","audio","admin"]
 var token = ""
 var code = ""
 var pending = {}
@@ -135,7 +140,6 @@ func _ready():
     skin = clampi(int(profile.get("skin",skin)),0,11)
  quality = cfg.get_value("p","quality",2)
  endpoint = cfg.get_value("p","url",endpoint)
- sound = cfg.get_value("p","sound",true)
  code = cfg.get_value("p","code","")
  session_token = str(cfg.get_value("p","token",""))
  session_code = code
@@ -155,13 +159,10 @@ func _ready():
  # Earlier clients saved green even when nobody chose a fabric. Keep the legacy key intact.
  theme_id=cfg.get_value("p","club_felt",2 if cfg.get_value("p","felt",1)==2 else 1)
  backs=cfg.get_value("p","backs",0)
- haptics=cfg.get_value("p","haptics",true)
- ambient=cfg.get_value("p","ambient",0.25)
- music.volume_db=linear_to_db(ambient)
- track=clampi(int(cfg.get_value("p","track",0)),0,3)
+ load_audio()
  choose_track()
- music.finished.connect(func(): music.play())
- if sound and track!=3: music.play()
+ music.finished.connect(play_music)
+ play_music()
  menu()
  Engine.max_fps = 30 if quality == 0 else 60
  if saved_token:
@@ -169,15 +170,12 @@ func _ready():
   toast("Ressaisis le code du salon pour reprendre ta place")
 
 func save():
- for pair in [["nick",nick],["skin",skin],["quality",quality],["url",endpoint],["sound",sound]]:
+ for pair in [["nick",nick],["skin",skin],["quality",quality],["url",endpoint]]:
   cfg.set_value("p",pair[0],pair[1])
  cfg.set_value("p","studio",studio)
  cfg.set_value("p","four_suits",four_suits)
  cfg.set_value("p","club_felt",theme_id)
  cfg.set_value("p","backs",backs)
- cfg.set_value("p","haptics",haptics)
- cfg.set_value("p","ambient",ambient)
- cfg.set_value("p","track",track)
  cfg.save("user://royale.cfg")
  Engine.max_fps = 30 if quality == 0 else 60
 
@@ -196,9 +194,10 @@ func nickname_changed(value:String):
  save_profile()
 
 func fx(k,pitch=1.0,volume=null):
- if not sound: return
+ if not sound or not (alerts_enabled if k==4 else effects_enabled): return
  var player = AudioStreamPlayer.new()
  add_child(player)
+ player.set_meta("alert",k==4)
  player.pitch_scale=pitch
  player.volume_db=volume if volume!=null else (-9 if k==4 else -4)
  player.stream = SOUNDS[k]
@@ -431,6 +430,8 @@ func reset():
   n.queue_free()
  next_hud_tick=0
  network_label=null
+ sound_icon=null
+ audio_buttons.clear()
  timer_ring=null
  timer_fill=null
  bet_controls.clear()
@@ -507,13 +508,13 @@ func menu(page="home"):
   var url = input(endpoint,380,270,840,64,240)
   btn("Table   ·   "+("Croupière" if studio else "Club"),380,342,396,59,appearance.bind(true,url),false,21)
   btn("Cartes   ·   "+("4 couleurs" if four_suits else "2 couleurs"),824,342,396,59,appearance.bind(false,url),false,21)
-  btn("Sons   ·   "+("Oui" if sound else "Non"),380,412,396,65,func(): toggle_sound(url.text))
+  btn("Sons   ·   "+("Oui" if sound else "Non"),380,412,396,65,audio_setting.bind("sound",url))
   btn("Graphismes   ·   "+["Faibles","Moyens","Élevés"][quality],824,412,396,65,func(): cycle_quality(url.text))
-  btn("Vibrer   ·   "+("Oui" if haptics else "Non"),380,511,396,70,toggle_vibration.bind(url))
-  btn("Ambiance   ·   %d %%"%(ambient*100),824,511,396,70,cycle_ambient.bind(url))
+  btn("Vibrer   ·   "+("Oui" if haptics else "Non"),380,511,396,70,audio_setting.bind("haptics",url))
+  btn("Ambiance   ·   %d %%"%(ambient*100),824,511,396,70,audio_setting.bind("ambient",url))
   btn("Tapis   ·   "+FABRICS[theme_id],380,605,396,70,customize.bind(true,url),false,21)
   btn("Dos   ·   "+BACKS[backs],824,605,396,70,customize.bind(false,url),false,21)
-  btn("Audio   ·   "+TRACKS[track],380,722,396,68,cycle_track.bind(url),false,22)
+  btn("Audio   ·   "+TRACKS[track],380,722,396,68,audio_setting.bind("track",url),false,22)
   btn("Enregistrer",824,722,396,68,func(): set_url(url.text),true)
  else:
   var lines = ["10 joueurs maximum par table. Capital de départ de 20 000 par défaut.","Blindes toutes les 4 min par défaut. Recaves selon le salon.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","À expiration du délai, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
@@ -669,7 +670,8 @@ func spectator():
  var x=(logical.x-1150)/2
  var y=(logical.y-632)/2
  panel(x,y,1150,632,INK,GOLD)
- btn("Quitter",x+951,y+12,180,66,stop_watching)
+ sound_button(x+890,y+12,78,66)
+ btn("Quitter",x+976,y+12,155,66,stop_watching)
  if feed.get("ended",false):
   txt("Vainqueur  ·  "+feed.get("winner",""),x,y+200,1150,128,40,GOLD,true)
   return
@@ -682,7 +684,7 @@ func spectator():
  btn("›",x+370,y+12,94,66,change_channel.bind(1))
  txt("Table %d / %d"%[channel+1,feed.watch.size()],x+106,y+12,264,66,27,GOLD)
  var stakes="Ante %d"%t.bb if t.get("rule")=="Bomb Pot" else "%d / %d"%[t.bb/2,t.bb]
- txt("N°%d  ·  %s  ·  %s  ·  %d s"%[t.hand,t.get("rule","No Limit"),stakes,feed.delay],x+470,y+12,480,66,20)
+ txt("N°%d  ·  %s  ·  %s  ·  %d s"%[t.hand,t.get("rule","No Limit"),stakes,feed.delay],x+466,y+12,420,66,19)
  for j in t.players.size():
   var p=t.players[j]
   txt("%s    %d    %s  %d"%[p.name,p.stack,p.status,p.bet],x+10,y+92+j*51,540,49,21,GOLD if j==t.turn else (DIM if p.fold else IVORY))
@@ -751,13 +753,6 @@ func appearance(table,url):
 func cycle_quality(url):
  endpoint=url
  quality=(quality+1)%3
- menu("settings")
-
-func toggle_sound(url):
- endpoint=url
- sound=not sound
- if sound and track!=3: music.play()
- else: music.stop()
  menu("settings")
 
 func join_room(s):
@@ -1325,7 +1320,8 @@ func table_view():
   reset()
   var x=logical.x/2-460
   panel(x,38,920,579,INK,GOLD)
-  txt("Vainqueur   ·   "+state.ranks[0].name if g.ended else ("Inscrit · prochaine main" if g.waiting else "Classement général"),x,50,920,62,30,GOLD,true)
+  sound_button(x+10,47,83,62)
+  txt("Vainqueur   ·   "+state.ranks[0].name if g.ended else ("Inscrit · prochaine main" if g.waiting else "Classement général"),x+98,50,724,62,30,GOLD,true)
   standings(x+12,119)
   if state.me==state.host:
    if g.ended:
@@ -1375,9 +1371,10 @@ func table_view():
  panel(15,9,1560,64)
  txt("RG POKER",25,12,225,56,26,GOLD).add_theme_font_override("font",DISPLAY)
  txt("Main %d   •   %d en jeu"%[g.hand,g.ps.filter(func(p):return p.stack+p.total>0).size()],243,14,285,53,19)
- clock_label=txt("",545,14,625,52,21,GOLD)
- network_label=txt("",1183,14,115,52,18,MINT)
- btn("Tournoi",1302,14,164,52,toggle_drawer.bind("stats"),drawer in ["stats","history","log"],20)
+ clock_label=txt("",530,14,574,52,21,GOLD)
+ network_label=txt("",1106,14,115,52,18,MINT)
+ sound_button(1228,14,65,52)
+ btn("Tournoi",1302,14,164,52,toggle_drawer.bind("stats"),drawer in TOURNAMENT_TABS,20)
  fullscreen_button(1480,14)
  var tbl=pic(TABLE,37,84,1120,629)
  if fresh and quality==2:
@@ -1689,6 +1686,7 @@ func final_view():
  txt("VAINQUEUR DU TOURNOI",20,758,550,48,22)
  panel(574,75,980,733)
  txt("Classement final",600,96,937,77,43,GOLD,true)
+ sound_button(1450,96,80,65)
  var rows=[["Rang","Pseudo","Gagnées","Jouées","Pot max.","Meilleure main","Durée"]]
  for p in ranking: rows.append([int(p.place),p.name,int(p.won),int(p.played),int(p.big),p.comb,duration(p.seconds*1000)])
  for j in rows.size():
@@ -1762,9 +1760,10 @@ func portrait_table(g,changed,reveal):
  txt("RG",25,12,147,71,57,GOLD).add_theme_font_override("font",DISPLAY)
  txt("Main %d"%g.hand,166,19,182,63,36,IVORY)
  network_label=txt("",370,19,174,63,31,MINT)
- clock_label=txt("",23,84,1154,70,37,IVORY)
- enamel(btn("Tournoi",593,12,279,78,toggle_drawer.bind("stats"),false,35),"slate")
- enamel(btn("Chat",887,12,284,78,toggle_drawer.bind("chat"),false,35),"slate")
+ clock_label=txt("",23,110,1154,54,34,IVORY)
+ sound_button(562,3,135,106)
+ enamel(btn("Tournoi",708,3,239,106,toggle_drawer.bind("stats"),false,35),"slate")
+ enamel(btn("Chat",958,3,213,106,toggle_drawer.bind("chat"),false,35),"slate")
  var total=0
  var root_ui=ui
  if not studio:
@@ -1826,7 +1825,7 @@ func portrait_table(g,changed,reveal):
   compact_controls(g,total,changed)
   ui=root_ui
  if drawer=="chat": compact_chat()
- elif drawer in ["stats","history","log","admin"]: tournament_panel(g)
+ elif drawer in TOURNAMENT_TABS: tournament_panel(g)
  if g.phase=="end":
   var tw=ui.get_child(0).create_tween()
   tw.tween_interval(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
@@ -1894,7 +1893,8 @@ func club_table(g,changed,reveal):
   txt("RG",10,2,63,56,35,GOLD).add_theme_font_override("font",DISPLAY)
   txt("N° %d"%g.hand,74,4,93,55,21,IVORY)
   network_label=txt("",171,4,120,55,19,MINT)
-  clock_label=txt("",278,4,617,55,22,IVORY)
+  clock_label=txt("",290,4,518,55,21,IVORY)
+  sound_button(813,3,83,57)
   enamel(btn("Tournoi",905,3,155,57,toggle_drawer.bind("stats"),false,23),"slate")
   enamel(btn("Chat",1066,3,126,57,toggle_drawer.bind("chat"),false,23),"slate")
   compact_controls(g,total,changed)
@@ -1903,8 +1903,9 @@ func club_table(g,changed,reveal):
   finish(panel(0,0,1600,79,INK,Color.TRANSPARENT,0),"13243b","060910")
   txt("RG POKER",26,12,225,56,30,GOLD).add_theme_font_override("font",DISPLAY)
   txt("Main %d   ·   %d en jeu"%[g.hand,g.ps.filter(func(p):return p.stack+p.total>0).size()],248,14,285,53,21)
-  clock_label=txt("",545,14,625,52,21,IVORY)
-  network_label=txt("",1183,14,115,52,18,MINT)
+  clock_label=txt("",530,14,574,52,21,IVORY)
+  network_label=txt("",1106,14,115,52,18,MINT)
+  sound_button(1228,14,65,52)
   btn("Tournoi",1302,14,164,52,toggle_drawer.bind("stats"),drawer!="",20)
   fullscreen_button(1480,14)
   finish(panel(1200,89,385,267),"15263e","080f16")
@@ -1920,7 +1921,7 @@ func club_table(g,changed,reveal):
    txt(line,1226,149+j*32,336,31,18,MINT if recent else DIM).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
   chat(366)
   controls(g,total,changed)
- if drawer in ["stats","history","log","admin"]: tournament_panel(g)
+ if drawer in TOURNAMENT_TABS: tournament_panel(g)
  if g.phase=="end":
   ui.get_child(0).create_tween().tween_callback(final_view).set_delay(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
 
@@ -1930,8 +1931,9 @@ func compact_table(g,changed,reveal):
  panel(6,2,1188,60)
  txt("Main %d"%g.hand,7,4,144,55,22)
  network_label=txt("",151,4,132,55,21,MINT)
- clock_label=txt("",278,4,617,55,23,GOLD)
- btn("Tournoi",905,3,155,57,toggle_drawer.bind("stats"),drawer in ["stats","history","log"],23)
+ clock_label=txt("",284,4,524,55,21,GOLD)
+ sound_button(813,3,83,57)
+ btn("Tournoi",905,3,155,57,toggle_drawer.bind("stats"),drawer in TOURNAMENT_TABS,23)
  btn("Chat",1066,3,126,57,toggle_drawer.bind("chat"),drawer=="chat",23)
  var total=0
  var lit=[]
@@ -2095,29 +2097,100 @@ func buzz(ms):
   JavaScriptBridge.eval("if(navigator.vibrate && document.visibilityState==='visible')navigator.vibrate(%d)"%ms)
  elif OS.has_feature("mobile"): Input.vibrate_handheld(ms)
 
-func toggle_vibration(url):
- endpoint=url.text
- haptics=not haptics
- buzz(65)
- menu("settings")
+func load_audio():
+ # The synchronous Web copy survives a reload before IndexedDB has flushed.
+ var prefs={}
+ if OS.has_feature("web"):
+  var stored=JavaScriptBridge.eval("try { localStorage.getItem('rgpoker-audio') || '{}' } catch (_) { '{}' }")
+  if stored is String:
+   var decoded=JSON.parse_string(stored)
+   if decoded is Dictionary:prefs=decoded
+ for key in ["sound","effects_enabled","alerts_enabled","haptics","ambient","track"]:
+  var value=prefs.get(key,cfg.get_value("p",key,get(key)))
+  if key=="ambient":
+   if value is float or value is int:ambient=clampf(value,0,1)
+  elif key=="track":
+   if value is float or value is int:track=clampi(int(value),0,3)
+  elif value is bool:set(key,value)
+
+func save_audio():
+ var prefs={"sound":sound,"effects_enabled":effects_enabled,"alerts_enabled":alerts_enabled,"haptics":haptics,"ambient":ambient,"track":track}
+ for key in prefs:cfg.set_value("p",key,prefs[key])
+ cfg.save("user://royale.cfg")
+ if OS.has_feature("web"):
+  var value=JSON.stringify(JSON.stringify(prefs))
+  JavaScriptBridge.eval("try { localStorage.setItem('rgpoker-audio', "+value+") } catch (_) {}")
 
 func choose_track():
  music.stop()
  music.stream=[SOUNDS[3],preload("res://art/minuit.ogg"),preload("res://art/room.wav"),null][track]
 
-func cycle_track(url):
- endpoint=url.text
- track=(track+1)%4
- choose_track()
- if sound and track!=3: music.play()
- save()
- menu("settings")
+func play_music():
+ if sound and music.stream and ambient>0:
+  music.volume_db=linear_to_db(ambient)
+  if not music.playing:music.play()
+ else:music.stop()
 
-func cycle_ambient(url):
- endpoint=url.text
- ambient=fmod(ambient+.25,1.25)
- music.volume_db=linear_to_db(ambient)
- menu("settings")
+func audio_setting(key,url=null):
+ if url!=null:endpoint=url.text
+ match key:
+  "sound":sound=not sound
+  "effects_enabled":effects_enabled=not effects_enabled
+  "alerts_enabled":alerts_enabled=not alerts_enabled
+  "track":
+   track=(track+1)%TRACKS.size()
+   choose_track()
+  "ambient":ambient=fmod(ambient+.25,1.25)
+  "haptics":
+   haptics=not haptics
+   buzz(65)
+  _:return
+ # Interrupt sounds that were already playing, including a long victory effect.
+ for node in get_children():
+  if node is AudioStreamPlayer and node.has_meta("alert"):
+   if not sound or not (alerts_enabled if node.get_meta("alert") else effects_enabled):
+    node.stop()
+    node.queue_free()
+ play_music()
+ save_audio()
+ if url!=null:menu("settings")
+ else:refresh_audio()
+
+func sound_button(x,y,w,h):
+ var b=btn("",x,y,w,h,audio_setting.bind("sound"),false,20,false)
+ b.name="TableSound"
+ enamel(b,"slate")
+ var d=h*.65
+ sound_icon=ornament("speaker",(w-d)/2,(h-d)/2,d,d,IVORY,b)
+ refresh_audio()
+
+func refresh_audio():
+ if is_instance_valid(sound_icon):
+  sound_icon.design="speaker" if sound else "muted"
+  sound_icon.ink=IVORY if sound else Color("ff937e")
+  sound_icon.get_parent().tooltip_text="Couper le son" if sound else "Réactiver le son"
+  sound_icon.queue_redraw()
+ if audio_buttons.is_empty():return
+ audio_buttons.sound.text="Couper tous les sons" if sound else "Réactiver le son"
+ audio_buttons.track.text="Ambiance   ·   "+TRACKS[track]
+ audio_buttons.ambient.text="Volume ambiance   ·   %d %%"%(ambient*100)
+ audio_buttons.effects_enabled.text="Bruitages   ·   "+("Oui" if effects_enabled else "Non")
+ audio_buttons.alerts_enabled.text="Alertes de tour   ·   "+("Oui" if alerts_enabled else "Non")
+ audio_buttons.haptics.text="Vibrations   ·   "+("Oui" if haptics else "Non")
+
+func audio_panel(x,y):
+ txt("Sur cet appareil uniquement",x+16,y+84,884,90 if upright else 57,39 if upright else 25,GOLD,true)
+ var keys=["sound","haptics","track","ambient","effects_enabled","alerts_enabled"]
+ for j in keys.size():
+  var key=keys[j]
+  var b:Button
+  if upright:
+   b=btn("",x-70,y+196+j*147,1056,128,audio_setting.bind(key),false,39,false)
+  else:
+   b=btn("",x+27+(j%2)*438,y+151+int(j/2)*94,424,79,audio_setting.bind(key),false,23,false)
+  enamel(b,"azure" if key=="sound" else "slate")
+  audio_buttons[key]=b
+ refresh_audio()
 
 func lobby_tools(x,y,w,h):
  var small=[10,20,30,50][int(state.get("first",0))]
@@ -2306,7 +2379,7 @@ func table_extras(g,total):
  if g.phase=="runout" and quality and not g.has("paused"):
   var strip=panel(382,211 if small else 351,436,3,GOLD,Color.TRANSPARENT,1)
   strip.create_tween().tween_property(strip,"scale:x",0,maxf(.05,(g.until-state.now)/1000.0))
- if drawer in ["stats","history","log","admin"]: tournament_panel(g)
+ if drawer in TOURNAMENT_TABS: tournament_panel(g)
 
 func request_pause():
  drawer=""
@@ -2343,15 +2416,25 @@ func admin_panel(x,y):
 
 func tournament_panel(g):
  var x=144 if compact else 139
- var y=68 if compact else 157
- panel(x,y,916,456,Color("071617fc"),GOLD)
- for j in (4 if state.has("monitor") else 3):
-  var key=["stats","history","log","admin"][j]
-  btn(["Classement","Mains","Journal","Gestion"][j],x+13+j*144,y+11,139,59,toggle_tab.bind(key),drawer==key,19)
+ var y=188 if upright else (68 if compact else 157)
+ var left=20 if upright else x
+ var h=114 if upright else 59
+ var body_height=1110 if upright and drawer=="audio" else 397
+ panel(left,y,1160 if upright else 916,body_height+h,Color("071629fc"),GOLD)
+ var offset=13
+ var widths=[217,139,155,148,158] if upright else [142,108,109,107,117]
+ var labels=["Classement","Mains","Journal","Audio","Gestion"]
+ for j in (5 if state.has("monitor") else 4):
+  var key=TOURNAMENT_TABS[j]
+  btn(labels[j],left+offset,y+11,widths[j],h,toggle_tab.bind(key),drawer==key,30 if upright else 19)
+  offset+=widths[j]+6
  if state.me==state.host and g.phase!="end":
-  btn("Reprise" if g.has("paused") else "Pause",x+590,y+11,173,59,request_pause,g.has("paused"),22)
- btn("×",x+816,y+11,85,59,toggle_tab.bind(""),false,32)
- if drawer=="admin" and state.has("monitor"):
+  btn("Reprise" if g.has("paused") else "Pause",left+(873 if upright else 630),y+11,147 if upright else 173,h,request_pause,g.has("paused"),30 if upright else 22)
+ btn("×",left+(1035 if upright else 816),y+11,110 if upright else 85,h,toggle_tab.bind(""),false,46 if upright else 32)
+ y+=h-59
+ if drawer=="audio":
+  audio_panel(x,y)
+ elif drawer=="admin" and state.has("monitor"):
   admin_panel(x,y)
  elif drawer=="stats" and state.has("ranks"):
   standings(x+10,y+77)

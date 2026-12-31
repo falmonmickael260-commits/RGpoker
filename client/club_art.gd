@@ -45,6 +45,14 @@ func diamond(c,r):
 func _draw():
  var c=size/2
  match design:
+  "speaker","muted":
+   draw_set_transform(c,0,Vector2.ONE*size.x/32.0)
+   draw_colored_polygon(PackedVector2Array([Vector2(-13,-5),Vector2(-8,-5),Vector2(-1,-11),Vector2(-1,11),Vector2(-8,5),Vector2(-13,5)]),ink)
+   if design=="speaker":
+    for r in [7,12]:draw_arc(Vector2.ZERO,r,-.82,.82,18,ink,2.4,true)
+   else:
+    line(Vector2(4,-5),Vector2(14,5),2.6)
+    line(Vector2(4,5),Vector2(14,-5),2.6)
   "ring":
    draw_arc(c,c.x-2,-PI/2,-PI/2+TAU*progress,72,ink,4,true)
   "motif":

@@ -1,4 +1,5 @@
 const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
+const {observe,stream}=require('./public')
 const {WebSocketServer}=require('ws')
 const {start,step,locate,ranking,toggle,play}=require('./tournament')
 const {legal,pots,blind,best,clearLegacyBreak}=require('./engine')
@@ -29,7 +30,14 @@ const online=u=>peers.get(u.key)?.readyState===1
 const actionId=g=>g.id+":"+g.seq
 function snapshot(r,i){
  const uid=i,[g,seat]=locate(r.g,i),now=Date.now()
- const s={now,cap:r.cap||10,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const s={now,delay:r.delay??-1,cap:r.cap||10,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ if(i===0&&owned(r)&&r.g){
+  s.monitor=(r.g.tables||[r.g]).map((g,j)=>({
+   table:j+1,phase:g.phase,until:g.until,actor:g.ps[g.turn]?.name||'—',
+   offline:g.ps.filter(p=>!online(r.users[p.uid??p.i])).map(p=>p.name),
+   names:g.ps.map(p=>p.name),hand:g.hand
+  }))
+ }
  if(r.g?.tables){
   const t=r.g
   s.ranks=ranking(t)
@@ -159,7 +167,7 @@ function note(r,text,i=-1){r.chat.push({text,i});r.chat=r.chat.slice(-30)}
 wss.on('connection',(w,req)=>{
  const ip=process.env.RAILWAY_ENVIRONMENT_ID && req.headers['x-real-ip'] || req.socket.remoteAddress
  if(wss.clients.size>500||limit(ip,100)||process.env.ORIGIN&&req.headers.origin&&req.headers.origin!==process.env.ORIGIN)return w.close()
- let r,u
+ let r,u,watching=false
  const authTimer=setTimeout(()=>{if(!u)w.terminate()},15000)
  w.once('close',()=>clearTimeout(authTimer))
  const error=message=>{console.warn(JSON.stringify({event:'rejected',message}));w.send(JSON.stringify({error:message}))}
@@ -171,9 +179,14 @@ wss.on('connection',(w,req)=>{
   try{m=JSON.parse(raw)}catch{return w.close()}
   if(!m||typeof m.a!=='string')return
   const {a}=m
+  if(watching)return
   if(!u){
    if(limit(ip+'join',80))return w.close()
    let room=rooms.get(m.code)
+   if(a==='watch'){
+    if(limit(ip+'invitation',24,60000)||!observe(w,room))return error('Diffusion indisponible')
+    watching=true;clearTimeout(authTimer);return
+   }
    let token
    if(a==='resume'){
     if(typeof m.token!=='string'||!room)return error('Session expirée')
@@ -213,16 +226,30 @@ wss.on('connection',(w,req)=>{
    if(r.g&&!r.g.tables&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/(r.g.levelMs||420000)))w.send(JSON.stringify(snapshot(r,i)))
    return
   }
-  if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
+  if(i===0&&owned(r)&&a==='broadcast'&&r.g&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,5)){
+   const text=m.text.replace(/[\x00-\x1f]/g,' ').slice(0,120)
+   note(r,'Annonce • '+text)
+   for(const x of r.users)if(online(x))peers.get(x.key).send(JSON.stringify({announcement:text}))
+  }else if(i===0&&owned(r)&&a==='refresh'&&r.g&&!limit('refresh'+u.key,3)){
+   broadcast(r)
+   console.info(JSON.stringify({event:'admin',a,id:r.g.id}))
+   return
+  }else if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
   else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&toggle(r.g,Date.now())){
    note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
   }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
    if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
+   const priorDelay=r.delay
+   if(m.delay!==undefined){
+    if(![-1,0,15,30].includes(m.delay))return error('Délai invalide')
+
+   }
    const cap=m.cap??r.cap??10
    if(![4,6,8,10].includes(cap))return error("Capacité invalide")
    const turnMs=m.turnMs??r.turnMs??30000,bankMs=m.bankMs??r.bankMs??30000
    if(![15000,30000,45000,60000].includes(turnMs)||![0,15000,30000,60000].includes(bankMs))return error('Durées invalides')
-   if(cap!==(r.cap??10)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+   if(m.delay!==undefined)r.delay=m.delay<0?null:m.delay
+   if(priorDelay!==r.delay||cap!==(r.cap??10)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
     r.users.forEach(x=>x.ready=false)
     r.cap=cap;r.turnMs=turnMs;r.bankMs=bankMs;r.buy=m.buy;r.first=m.first
     note(r,'Nouveaux réglages • confirmez à nouveau')
@@ -271,6 +298,11 @@ wss.on('connection',(w,req)=>{
     if(table.phase==='play')return sync(r,table)
    }
   }
+  if(['settings','pause','remove','broadcast','start','again'].includes(a)){
+   const event={at:Date.now(),a,id:r.g?.id,seat:u.seat}
+   r.audit=[...(r.audit||[]),event].slice(-200)
+   console.info(JSON.stringify({event:'admin',...event}))
+  }
   sync(r)
  })
  w.on('close',()=>{
@@ -300,4 +332,5 @@ setInterval(()=>{
  // accept either protocol traffic or a pong as proof of liveness.
  for(const w of wss.clients){if(now-w.lastSeen>45000)w.terminate();else if(w.readyState===1)w.ping()}
 },15000)
+setInterval(()=>stream(rooms,Date.now()),1000)
 httpd.listen(process.env.PORT||8080,()=>console.log('Royale ready'))

@@ -62,6 +62,8 @@ var music = AudioStreamPlayer.new()
 var current_seq = -1
 var wager = 0
 var page_index=0
+var feed={}
+var channel=0
 var planned = {}
 var pending_bet = {}
 var bet_sync_at = 0
@@ -289,7 +291,8 @@ func reflow():
   measure(true)
   return
  if is_instance_valid(chat_entry): draft=chat_entry.text
- if state:
+ if feed: spectator()
+ elif state:
   if view=="final": final_view()
   else: redraw()
  else: menu(view)
@@ -511,11 +514,57 @@ func join_menu():
  field.text_changed.connect(join_edit.bind(field))
  field.text_submitted.connect(join_room)
  native_web_input(field,"join",42)
- btn("Rejoindre",dx+60,dy+480,504,90,func(): join_room(field.text),true,32)
+ btn("Rejoindre",dx+60,dy+480,251,90,func(): join_room(field.text),true,29)
+ btn("Observer",dx+321,dy+480,243,90,watch_room,false,27)
  var keys=["1","2","3","4","5","6","7","8","9","Effacer","0","⌫"]
  for j in keys.size():
   var key=keys[j]
   btn(key,dx+618+(j%3)*169,dy+144+int(j/3)*109,153,95,code_key.bind(field,key),false,28 if key=="Effacer" else 40)
+
+func watch_room():
+ code=digits_only(join_draft)
+ if code.length()!=4:
+  toast("Entre les quatre chiffres du salon")
+  return
+ token=""
+ channel=0
+ connect_room("watch")
+
+func change_channel(delta):
+ channel+=delta
+ spectator()
+
+func stop_watching():
+ feed={}
+ ws.close()
+ ws=WebSocketPeer.new()
+ menu("home")
+
+func spectator():
+ view="spectator"
+ reset()
+ var x=(logical.x-1150)/2
+ var y=(logical.y-632)/2
+ panel(x,y,1150,632,INK,GOLD)
+ btn("Quitter",x+951,y+12,180,66,stop_watching)
+ if feed.get("ended",false):
+  txt("Vainqueur  ·  "+feed.get("winner",""),x,y+200,1150,128,40,GOLD,true)
+  return
+ if not feed.watch:
+  txt("Diffusion dans %d secondes"%feed.delay,x,y+223,1150,112,32,GOLD)
+  return
+ channel=clampi(channel,0,feed.watch.size()-1)
+ var t=feed.watch[channel]
+ btn("‹",x+12,y+12,94,66,change_channel.bind(-1))
+ btn("›",x+370,y+12,94,66,change_channel.bind(1))
+ txt("Table %d / %d"%[channel+1,feed.watch.size()],x+106,y+12,264,66,27,GOLD)
+ txt("Main %d   ·   %d / %d   ·   %d s"%[t.hand,t.bb/2,t.bb,feed.delay],x+470,y+12,480,66,22)
+ for j in t.players.size():
+  var p=t.players[j]
+  txt("%s    %d    %s  %d"%[p.name,p.stack,p.status,p.bet],x+10,y+92+j*51,540,49,21,GOLD if j==t.turn else (DIM if p.fold else IVORY))
+ txt("Pause" if t.paused else "Pot   %d"%t.pot,x+568,y+123,543,62,32,GOLD,true)
+ for j in t.board.size(): card(t.board[j],x+603+96*j,y+210,84,false)
+ for j in t.lines.size(): txt(t.lines[j],x+560,y+365+50*j,568,48,21)
 
 func compact_profile():
  panel(20,18,1160,624)
@@ -705,6 +754,16 @@ func _process(_delta):
    var msg=JSON.parse_string(ws.get_packet().get_string_from_utf8())
    if not msg is Dictionary: continue
    last_packet=now
+   if msg.has("watch"):
+    authenticating=false
+    pending={}
+    if feed!=msg:
+     feed=msg
+     spectator()
+    continue
+   if msg.has("announcement"):
+    toast("Annonce   ·   "+msg.announcement)
+    continue
    if msg.has("pong"):
     if ping_pending and not wakeup and int(msg.get("echo",last_ping))==last_ping:
      ping_ms=maxi(0,Time.get_ticks_msec()-last_ping)
@@ -744,7 +803,7 @@ func _process(_delta):
    # Only compare visible fields. Clock and acknowledgement packets alone
    # cannot change a seat, pot or turn and must not recreate the controls.
    if was_authenticating: planned={}
-   if was_authenticating or state.get("cap")!=msg.get("cap") or state.get("ranks")!=msg.get("ranks") or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
+   if was_authenticating or state.get("delay")!=msg.get("delay") or state.get("cap")!=msg.get("cap") or state.get("ranks")!=msg.get("ranks") or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
     render_needed=true
    state=msg
    sync_time=now
@@ -794,6 +853,10 @@ func _process(_delta):
   ping_pending=false
   ping_ms=-1
   retry=now+min(10000,1000*(1<<mini(4,attempts)))+randi_range(0,350)
+ if feed and ws.get_ready_state()==WebSocketPeer.STATE_CLOSED:
+  stop_watching()
+  toast("Diffusion terminée")
+  return
  if ws.get_ready_state()==WebSocketPeer.STATE_CLOSED and now>=retry:
   if token and ws.get_close_code()==4002:
    home()
@@ -925,7 +988,8 @@ func toggle_mute(i):
  redraw()
 
 func redraw():
- if state.has("g"): table_view()
+ if feed: spectator()
+ elif state.has("g"): table_view()
  else: lobby()
 
 func fly(p,origin,delay=0.0):
@@ -1004,7 +1068,9 @@ func table_view():
   txt("Vainqueur   ·   "+state.ranks[0].name if g.ended else "Classement général",x,50,920,62,30,GOLD,true)
   standings(x+12,119)
   if state.me==state.host:
-   if g.ended: btn("Rejouer",x+32,530,394,66,send.bind({"a":"again"}),true)
+   if g.ended:
+    btn("Rejouer",x+32,530,201,66,send.bind({"a":"again"}),true)
+    btn("Exporter",x+242,530,200,66,export_results)
    else: btn("Reprise" if g.has("paused") else "Pause",x+32,530,394,66,request_pause,true)
   if g.ended: btn("Quitter",x+490,530,394,66,home)
   return
@@ -1275,6 +1341,7 @@ func final_view():
  for j in rows.size():
   for k in 7: txt(rows[j][k],[586,654,836,940,1026,1132,1396][k],185+j*45,[66,181,100,84,105,260,134][k],43,17,GOLD if j<=1 else IVORY)
  btn("Menu principal",634,704,385,68,home)
+ if state.host==state.me: btn("Exporter",1078,785,404,58,export_results)
  if state.host==state.me: btn("Rejouer",1078,704,404,68,send.bind({"a":"again"}),true)
 
 func compact_home():
@@ -1498,6 +1565,11 @@ func lobby_tools(x,y,w,h):
  else:
   txt(title+"\n"+caption,x,y,w,h,21,GOLD)
 
+func cycle_delay():
+ var values=[-1,0,15,30]
+ var delay=values[(values.find(int(state.delay))+1)%4]
+ send({"a":"settings","delay":delay,"cap":state.cap,"first":state.first,"locked":state.locked,"buy":state.buy})
+
 func cycle_cap():
  var cap=4 if state.cap>=10 else state.cap+2
  send({"a":"settings","cap":cap,"buy":state.buy,"first":state.first,"locked":state.locked})
@@ -1519,7 +1591,7 @@ func manage():
  var shield=panel(0,0,logical.x,logical.y,Color("000910c8"))
  shield.mouse_filter=Control.MOUSE_FILTER_STOP
  panel(x,y,1046,580,INK,GOLD)
- txt("Réglages",x+22,y+12,290,77,34,GOLD,true)
+ btn("Public fermé" if state.delay<0 else "Public +%d s"%state.delay,x+22,y+13,290,72,cycle_delay,false,22)
  btn("%d places par table"%state.cap,x+328,y+13,476,72,cycle_cap,false,23)
  btn("Fermer",x+823,y+13,200,72,toggle_drawer.bind("manage"),true,24)
  txt("Capital de départ",x+20,y+94,465,40,22,DIM)
@@ -1578,7 +1650,7 @@ func table_extras(g,total):
  if g.phase=="runout" and quality and not g.has("paused"):
   var strip=panel(382,211 if small else 351,436,3,GOLD,Color.TRANSPARENT,1)
   strip.create_tween().tween_property(strip,"scale:x",0,maxf(.05,(g.until-state.now)/1000.0))
- if drawer in ["stats","history","log"]: tournament_panel(g)
+ if drawer in ["stats","history","log","admin"]: tournament_panel(g)
 
 func request_pause():
  drawer=""
@@ -1586,17 +1658,46 @@ func request_pause():
   send({"a":"pause","id":state.control.id,"seq":state.control.seq})
  else: move("pause")
 
+func export_results():
+ var rows=state.get("ranks",[])
+ if not rows:
+  for p in state.g.ps: rows.append({"name":p.name,"stack":p.stack,"place":p.place})
+ var data=JSON.stringify(rows,"  ")
+ if OS.has_feature("web"):
+  JavaScriptBridge.download_buffer(data.to_utf8_buffer(),"resultats.json","application/json")
+ else:
+  var path="user://resultats-"+str(int(Time.get_unix_time_from_system()))+".json"
+  var file=FileAccess.open(path,FileAccess.WRITE)
+  if file: file.store_string(data)
+  toast(ProjectSettings.globalize_path(path) if file else "Échec de l’export")
+
+func admin_panel(x,y):
+ var field=input("",x+12,y+84,484,62,120)
+ field.placeholder_text="Annonce générale"
+ btn("Diffuser",x+509,y+84,174,62,func():send({"a":"broadcast","text":field.text}),true)
+ btn("Resynchroniser",x+689,y+84,215,62,send.bind({"a":"refresh"}))
+ var scroll=put(ScrollContainer.new(),x+14,y+157,890,281)
+ var rows=VBoxContainer.new()
+ scroll.add_child(rows)
+ for t in state.monitor:
+  var left=duration(t.until-state.g.get("paused",state.now))
+  history_line(rows,"Table %d   ·   Main %d   ·   %s   ·   %s"%[t.table,t.hand,t.actor,left])
+  history_line(rows,"En jeu   ·   "+", ".join(t.names))
+  if t.offline: history_line(rows,"Hors ligne   ·   "+", ".join(t.offline))
+
 func tournament_panel(g):
  var x=144 if compact else 139
  var y=68 if compact else 157
  panel(x,y,916,456,Color("071617fc"),GOLD)
- for j in 3:
-  var key=["stats","history","log"][j]
-  btn(["Classement","Mains","Journal"][j],x+13+j*191,y+11,182,59,toggle_tab.bind(key),drawer==key,22)
+ for j in (4 if state.has("monitor") else 3):
+  var key=["stats","history","log","admin"][j]
+  btn(["Classement","Mains","Journal","Gestion"][j],x+13+j*144,y+11,139,59,toggle_tab.bind(key),drawer==key,19)
  if state.me==state.host and g.phase!="end":
   btn("Reprise" if g.has("paused") else "Pause",x+590,y+11,173,59,request_pause,g.has("paused"),22)
  btn("×",x+816,y+11,85,59,toggle_tab.bind(""),false,32)
- if drawer=="stats" and state.has("ranks"):
+ if drawer=="admin" and state.has("monitor"):
+  admin_panel(x,y)
+ elif drawer=="stats" and state.has("ranks"):
   standings(x+10,y+77)
  elif drawer=="stats":
   var order=g.ps.duplicate()

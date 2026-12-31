@@ -29,3 +29,6 @@ server/tournament.js, server/server.js, server/engine.js, Dockerfile, client/mai
 
 ## 7 — Historique et statistiques de tournoi
 server/engine.js, server/server.js, server/engine.test.js, client/main.gd. VPIP, PFR, opportunités de 3-bet et tapis gagnés. Archives par main sous DATA_DIR/history, chronologie animée dans Mains, montants, remboursements et cartes légalement révélées. 31 tests Node réussis dont historique sans cartes couchées. Les 12 dernières mains de la composition actuelle sont consultables depuis la table. Pas encore de profil global, saisons, badges ou graphique intertournois.
+
+## 8 — Organisation et spectateurs
+server/public.js, server/server.js, server/engine.test.js, client/main.gd, Dockerfile. Diffusion fermée par défaut, activable par l’hôte pour les détenteurs du code, délai 0, 15 ou 30 secondes. Projection explicite sans cartes de poche. Table sélectionnable, surveillance, annonces, resynchronisation, journal administratif borné et export JSON au résultat. 32 tests Node réussis dont vérification de la projection. Pas de bannissement durable, journal des erreurs dans l’interface ou détection comportementale avancée. Surveillance limitée lorsque l’hôte est éliminé en multitable.

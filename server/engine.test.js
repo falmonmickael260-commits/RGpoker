@@ -213,3 +213,12 @@ test('historique sans cartes couchées et fréquences préflop',()=>{
  a.equal(g.ps[second].pfr,1)
  a.equal(h.awards.reduce((sum,p)=>sum+p.size,0),200)
 })
+test('projection publique sans cartes de poche, même à tapis',()=>{
+ const {publicTable}=require('./public')
+ const g=make(2)
+ play(g,'raise',10000);play(g,'call')
+ const v=publicTable(g)
+ a.equal(v.pot,20000)
+ a.equal(v.deck,undefined)
+ for(const p of v.players)a.deepEqual(Object.keys(p),['name','stack','bet','status','fold'])
+})

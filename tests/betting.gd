@@ -18,9 +18,12 @@ func _initialize():
  call_deferred("run")
 func run():
  root.size=Vector2i(844,390) if OS.get_environment("BET_TEST_COMPACT")=="1" else Vector2i(1600,900)
+ if OS.get_environment("BET_PORTRAIT")=="1": root.size=Vector2i(390,844)
  var app=load("res://main.tscn").instantiate()
  root.add_child(app)
- app.endpoint="ws://127.0.0.1:8080"
+ app.sound=false
+ app.music.stop()
+ app.endpoint="ws://127.0.0.1:"+OS.get_environment("PORT") if OS.has_environment("PORT") else "ws://127.0.0.1:8080"
  app.nick="HoteMises"
  var test_key=OS.get_environment("OWNER_KEY")
  if test_key.length()!=8: printerr("Set the local test OWNER_KEY");quit(12);return
@@ -93,7 +96,7 @@ func run():
   printerr("reconnect failed");quit(17);return
  if app.token!=old_token or app.state.g.id!=saved.id or app.state.g.ps[0].cards!=saved.ps[0].cards or app.state.g.ps[0].stack!=saved.ps[0].stack or app.state.g.seq!=saved.seq:
   printerr("reconnect did not restore seat/hand/stack/turn");quit(18);return
- if app.bet_controls.is_empty() or app.bet_controls[0].disabled:
+ if app.bet_controls.is_empty() or app.bet_controls.any(func(control):return control.disabled if control is BaseButton else not control.editable):
   printerr("betting controls stayed disabled after reconnect");quit(19);return
  print("Godot reconnect: same room, same cards, same stack, same turn; controls restored")
  guest.close();app.ws.close();app.queue_free();await process_frame;quit(0)

@@ -30,7 +30,7 @@ func run():
  root.add_child(app)
  app.sound=false
  app.music.stop()
- app.endpoint="ws://127.0.0.1:8080"
+ app.endpoint="ws://127.0.0.1:"+OS.get_environment("PORT") if OS.has_environment("PORT") else "ws://127.0.0.1:8080"
  app.nick="Host10"
  app.connect_room("create",OS.get_environment("OWNER_KEY"))
  if not await wait_for(func():return app.state.has("users")): fail("create failed");return
@@ -61,7 +61,7 @@ func run():
    var all_in=g.board.size()==5 or g.hand>1
    var action="raise" if all_in and l.raise else ("call" if l.call else "check")
    if i==0:
-    if app.bet_controls.is_empty() or app.bet_controls[0].disabled:fail("host controls absent");return
+    if app.bet_controls.is_empty() or app.bet_controls.any(func(control):return control.disabled if control is BaseButton else not control.editable):fail("host controls absent");return
     app.bet_move(action,int(l.max),g.id,seq)
    else:send_guest(i,{"a":action,"id":g.id,"seq":seq,"n":int(l.max)})
   if not await wait_for(func():return app.state.g.seq!=seq or app.state.g.phase=="end",12000):fail("tournament stalled");return

@@ -14,15 +14,53 @@ const rooms=new Map(),peers=new Map(),rates=new Map()
 const LOBBY_RECONNECT_MS=10*60*1000
 const unavailable=new Set()
 const unreadableCodes=new Set()
+function verifySavedGame(r){
+ const t=r.g
+ if(!t)return
+ const ids=new Set()
+ let sum=0
+ if(t.tables&&t.phase==='end'){
+  if(t.out.length!==r.users.length-1||!Number.isInteger(t.champion))throw Error('Classement incohérent')
+  return
+ }
+ for(const g of t.tables||[t]){
+  if(!['play','pause','runout','end'].includes(g.phase)||!Array.isArray(g.deck)||!Array.isArray(g.board)||
+     !Number.isSafeInteger(g.seq)||!Number.isFinite(g.until)||!Array.isArray(g.ps)||g.ps.length<2||g.ps.length>10||
+     g.phase==='play'&&!g.ps[g.turn])throw Error('Table incohérente')
+  let pool=0
+  const cards=[...g.deck,...g.board]
+  for(const [i,p] of g.ps.entries()){
+   const uid=t.tables?p.uid:i
+   if(!Number.isInteger(uid)||!r.users[uid]||ids.has(uid)||p.i!==i||!Array.isArray(p.cards))throw Error('Siège incohérent')
+   ids.add(uid)
+   cards.push(...p.cards)
+   if(![p.bet,p.total,p.stack].every(n=>Number.isSafeInteger(n)&&n>=0)||p.bet>p.total)throw Error('Mise incohérente')
+   pool+=p.total+p.stack
+  }
+  if(cards.length!==new Set(cards).size||cards.some(c=>!/^[2-9TJQKA][shdc]$/.test(c)))throw Error('Cartes incohérentes')
+  if(pool!==(g.pool??g.ps.length*(g.buy||10000)))throw Error('Capital incohérent')
+  sum+=pool
+ }
+ if(t.tables){
+  for(const p of t.out){
+   if(!r.users[p.uid]||ids.has(p.uid))throw Error('Classement incohérent')
+   ids.add(p.uid)
+  }
+  if(sum!==t.pool)throw Error('Capital tournoi incohérent')
+ }
+ if(ids.size!==r.users.length)throw Error('Effectif incohérent')
+}
 for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.test(x))){
  let r
  try{
   r=JSON.parse(fs.readFileSync(dir+'/'+file))
   if(!r||!Array.isArray(r.users)||!r.users.length||!r.users.every(u=>u&&typeof u.key==='string')||!Array.isArray(r.chat)||r.code+'.json'!==file)throw Error('Invalid room')
+  verifySavedGame(r)
  }catch(e){unreadableCodes.add(file.slice(0,-5));console.warn('Salon illisible, conservé sur disque:',file,e.message);continue}
  // Old rooms may finish their current tournament but cannot start another.
  if(!owned(r)&&!r.g){unavailable.add(r.code);continue}
- for(const u of r.users){u.off=Date.now();u.seat??=crypto.randomUUID()}
+ if(r.g?.paused&&!r.g.breakUntil)toggle(r.g,Date.now())
+ for(const u of r.users){u.ready=false;u.off=Date.now();u.seat??=crypto.randomUUID()}
  rooms.set(r.code,r)
 }
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
@@ -120,7 +158,7 @@ function sync(r,table){
 }
 function broadcast(r,table){
  r.users.forEach((u,i)=>{
-  if(table&&!table.ps.some(p=>p.uid===i))return
+  if(table&&i!==0&&!table.ps.some(p=>p.uid===i))return
   const w=peers.get(u.key)
   if(w?.readyState===1){
    if(w.bufferedAmount>524288)return w.terminate()

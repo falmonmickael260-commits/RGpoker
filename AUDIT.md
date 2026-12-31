@@ -32,3 +32,24 @@ server/engine.js, server/server.js, server/engine.test.js, client/main.gd. VPIP,
 
 ## 8 — Organisation et spectateurs
 server/public.js, server/server.js, server/engine.test.js, client/main.gd, Dockerfile. Diffusion fermée par défaut, activable par l’hôte pour les détenteurs du code, délai 0, 15 ou 30 secondes. Projection explicite sans cartes de poche. Table sélectionnable, surveillance, annonces, resynchronisation, journal administratif borné et export JSON au résultat. 32 tests Node réussis dont vérification de la projection. Pas de bannissement durable, journal des erreurs dans l’interface ou détection comportementale avancée. Surveillance limitée lorsque l’hôte est éliminé en multitable.
+
+## 9 — Qualification locale partielle
+- server/server.js contrôle les sièges, cartes et capitaux des sauvegardes. Une partie incohérente reste sur disque sans être chargée. La restauration applique la règle de reprise en cas de perte de l’hôte pendant une pause manuelle. server/recovery.test.js vérifie une restauration hors ligne, l’échéance, le maintien d’un fichier invalide, /ready et la diffusion différée. server/multi-network.test.js joue une finale à partir de deux tables WebSocket et relance le salon.
+- client/main.gd, server/web/index.pck et index.html. Nouvelle table verticale sur téléphone étroit, tampon entrant porté à 2 Mio après une perte de messages lors de déconnexions groupées. Paquet Web exporté avec Godot 4.4.1 sur le moteur Web existant. README mis à jour.
+- Suite Node complète exécutée localement, 35 succès sur 35. Godot 4.4.1 sans affichage, tests/betting.gd en trois tailles et tests/tournament.gd à dix places jusqu’à la revanche réussis. Le test vérifie les curseurs et les boutons séparément. Ces derniers essais ont le son désactivé. Les avertissements de fermeture des essais audio précédents restent à examiner.
+- Chromium et Playwright, tests/responsive.py avec dix joueurs, changements de dimensions, relance tactile et conservation des 200 000 jetons. Résultat OK sans erreur de script ni perte de paquet détectée au second passage. tests/web_recovery.py réussi en bureau et mobile émulé après correction de la synchronisation du test avec l’enregistrement de la session.
+- Dernier passage local de node load.js, une relance par table puis déconnexion simultanée des joueurs à tapis. Les durées incluent le lancement du tournoi, une action à chaque table et la réception des confirmations. Les octets comptent les messages applicatifs reçus depuis la reconnexion. La machine exécutait aussi des tests Chromium.
+
+| Connexions | Durée en ms | Messages | Octets |
+|---:|---:|---:|---:|
+|10|51|192|360 298|
+|25|77|158|687 747|
+|50|196|332|2 114 185|
+|100|715|1 384|14 850 195|
+
+## Limites avant publication
+Cette branche est en validation. Aucun changement de production. Les seuils de charge restent à établir sur une infrastructure comparable à Railway, avec des tournois simultanés et des mesures CPU, mémoire et latence sur la durée. Les résultats locaux varient et ne constituent pas une garantie. Les limites par IP sont actives. Les tests de charge restaurent des sessions préparées et ne mesurent pas une arrivée simultanée de 100 inscriptions depuis une adresse unique.
+
+La refonte visuelle reste partielle, en particulier les animations d’élimination, de grosses mains et du compte à rebours. La table verticale ne couvre pas tous les menus. Aucune validation sur téléphone physique, sur bascule radio ou à 60 images par seconde. La procédure de restauration a été exercée sur des fichiers de test uniquement.
+
+Il reste notamment à traiter les formats avancés et entrées tardives, recaves et add-ons, le profil global et les saisons, le classement avec récompenses, l’historique consultable au-delà des douze mains, la modération avancée et la qualification de sécurité. Les essais ne couvrent pas chaque bouton, toutes les pré-actions ni l’ensemble des écrans d’administration. Les modes multitable attendent la fin des mains en parallèle, ce qui peut ralentir la cadence. Le code à quatre chiffres permet de regarder si l’hôte active la diffusion. Aucun contrôle individuel des invités spectateurs. Le jeton de navigateur est sensible.

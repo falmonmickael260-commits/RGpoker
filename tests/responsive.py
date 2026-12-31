@@ -4,6 +4,9 @@ import time,json
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader'])
  p=b.new_page(viewport={'width':844,'height':390},has_touch=True,is_mobile=True,device_scale_factor=1)
+ errors=[]
+ p.on("pageerror",lambda e: errors.append(str(e)))
+ p.on("console",lambda m: errors.append(m.text) if "SCRIPT ERROR" in m.text or "Dropping data" in m.text else None)
  p.on('console',lambda m:print(m.text[:250],flush=True) if m.type in ['error','warning'] else None)
  p.on('pageerror',lambda m:print(m))
  links=[];states=[];drops=[]
@@ -74,4 +77,5 @@ with sync_playwright() as pw:
  p.evaluate('friends.forEach(s=>s.close())')
  p.wait_for_timeout(1000)
  b.close()
+ assert not errors,errors
  print('OK')

@@ -27,6 +27,7 @@ var timer_fill
 var show_index=0
 var final_at=0
 var compact=false
+var upright=false
 var drawer=""
 var logical=Vector2(1600,900)
 var ui = Control.new()
@@ -112,7 +113,7 @@ func _ready():
  session_token = str(cfg.get_value("p","token",""))
  session_code = code
  if OS.has_feature("web"):
-  # Keep the resume credentials in the current browser tab. IndexedDB
+  # The tab record takes precedence over the last device session. IndexedDB
   # writes may not reach disk before a mobile browser reloads or suspends.
   var stored_session=JavaScriptBridge.eval("try { sessionStorage.getItem('rgpoker-session') || localStorage.getItem('rgpoker-session') || '' } catch (_) { '' }")
   if stored_session is String and not stored_session.is_empty():
@@ -256,16 +257,19 @@ func measure(keep_layout=false):
   var safe=Rect2(DisplayServer.get_display_safe_area()).intersection(bounds)
   if safe.has_area(): bounds=safe
  var available=bounds.size
- var portrait=available.y>available.x
+ if not keep_layout:
+  upright=available.y>available.x*1.35 and view=="table" and state.has("g") and state.g.phase!="ranking"
+ var portrait=available.y>available.x and not upright
  if portrait: available=Vector2(available.y,available.x)
  var css=available
  if OS.has_feature("web"):
   var ratio=float(JavaScriptBridge.eval("window.devicePixelRatio || 1"))
   css/=maxf(ratio,1.0)
  if not keep_layout:
-  compact=css.x<1150 or css.y<615 or portrait or OS.has_feature("mobile") or available.aspect()<1.55
+  compact=upright or css.x<1150 or css.y<615 or portrait or OS.has_feature("mobile") or available.aspect()<1.55
   var small=compact and view in ["home","table","lobby","join","owner","profile"]
   logical=Vector2(1200,660) if small else Vector2(1600,900)
+  if upright: logical=Vector2(1200,2280)
  ui.rotation=PI/2 if portrait else 0
  ui.position=bounds.position+(Vector2(bounds.size.x,0) if portrait else Vector2.ZERO)
  var fit=Vector2(available.x/logical.x,available.y/logical.y)
@@ -676,6 +680,7 @@ func create_private(secret,field):
 func connect_room(a,secret=""):
  if ws.get_ready_state()!=WebSocketPeer.STATE_CLOSED: ws.close()
  ws=WebSocketPeer.new()
+ ws.inbound_buffer_size=2097152
  pending={"a":a,"name":nick,"code":code,"skin":skin,"token":token}
  if a=="create": pending["ownerKey"]=secret
  authenticating=true
@@ -1099,6 +1104,9 @@ func table_view():
  if reveal: fx(2)
  elif fresh or old_board<g.board.size(): fx(0)
  elif changed: fx(1)
+ if upright:
+  portrait_table(g,changed,reveal)
+  return
  if compact:
   compact_table(g,changed,reveal)
   return
@@ -1313,9 +1321,7 @@ func controls(g,total,changed):
  var label="Relancer à " if g.price else "Miser "
  var confirm=bet_button(label+str(int(wager)),916,777,242,80,confirm_raise.bind(g.id,g.seq),true)
  slider.value_changed.connect(func(v): wager=v;confirm.text=label+str(int(v)))
- for j in 6:
-  var v=[l.min,2*g.bb,3*g.bb,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
-  bet_button(["Min","2 BB","3 BB","½ pot","Pot","Tapis"][j],452+j*77,766,72,46,slider.set_value.bind(clamp(v,l.min,l.max)),false,18)
+ shortcuts(g,total,slider,452,766,77,46,18)
 
 func confirm_raise(game_id,seq):
  bet_move("raise",int(wager),game_id,seq)
@@ -1360,6 +1366,78 @@ func compact_home():
 func toggle_drawer(which):
  drawer="" if drawer==which else which
  redraw()
+
+func portrait_table(g,changed,reveal):
+ panel(10,10,1180,2260,Color("061a18f8"),Color("96723f"),30)
+ pic(TABLE,-440,320,2080,1350)
+ panel(12,12,1176,152,INK,GOLD)
+ network_label=txt("",24,22,208,59,30,MINT)
+ txt("Main %d"%g.hand,24,80,208,62,31,GOLD)
+ clock_label=txt("",222,22,685,120,31,GOLD)
+ btn("Tournoi",908,20,266,63,toggle_drawer.bind("stats"),false,33)
+ btn("Chat",908,90,266,63,toggle_drawer.bind("chat"),false,33)
+ var total=0
+ var lit=[]
+ for res in g.result: lit.append_array(res.cards)
+ for p in g.ps: total+=p.total
+ var root_ui=ui
+ var count=g.ps.size()-1
+ var rows=ceili(count/2.0)
+ for j in g.ps.size():
+  var i=(int(state.me)+j)%g.ps.size()
+  var row=int((j-1)/2.0)
+  var x=600 if j==0 or (j==count and count%2) else (310 if j%2 else 890)
+  var y=1517 if j==0 else 178+row*201+(5-rows)*99
+  var factor=2.1 if j==0 else 1.83
+  var group=put(Control.new(),x,y,1,1)
+  group.scale=Vector2.ONE*factor
+  ui=group
+  compact_seat(g,g.ps[i],0,0,j==0,reveal,lit)
+  ui=root_ui
+ previous=g.ps.duplicate(true)
+ panel(22,1190,1156,316,Color("07241fee"),GOLD,20)
+ txt("Pot   %d"%total if not g.result else g.result[0].name,28,1192,1144,66,42,GOLD,true)
+ for j in 5:
+  if j<g.board.size(): card(g.board[j],141+j*187,1264,162,g.board[j] in lit,(j-old_board)*.12 if j>=old_board else -1)
+  else: panel(141+j*187,1264,162,228,Color("0c3b32"),Color("a58a55"))
+ old_board=g.board.size()
+ panel(18,1758,1164,497,INK,GOLD,22)
+ if g.legal:
+  var l=g.legal
+  var p=g.ps[state.me]
+  txt("Engagé %d   ·   À suivre %d   ·   Minimum %s"%[p.bet,l.call,str(int(l.min)) if l.raise else "—"],30,1763,1140,68,34,MINT)
+  if l.raise:
+   if changed: wager=l.min
+   wager=clampi(int(wager),int(l.min),int(l.max))
+   var slider=register_bet_control(put(HSlider.new(),58,1960,1084,106))
+   slider.min_value=l.min
+   slider.max_value=l.max
+   slider.step=1
+   slider.value=wager
+   var confirm=bet_button("Relancer à\n%d"%wager,864,2080,303,145,confirm_raise.bind(g.id,g.seq),true,38)
+   slider.value_changed.connect(func(v):wager=v;confirm.text="Relancer à\n%d"%v)
+   shortcuts(g,total,slider,32,1838,190,115,34)
+  bet_button("Fold",32,2080,211,145,bet_move.bind("fold",0,g.id,g.seq),false,39)
+  bet_button("Suivre %d"%l.call if l.call else "Parole",254,2080,332,145,bet_move.bind("call" if l.call else "check",0,g.id,g.seq),true,39)
+  if p.get("bank",0)>0: bet_button("+ %d s"%ceili(p.bank/1000.0),597,2080,255,145,bet_move.bind("bank",0,g.id,g.seq),false,38)
+ else:
+  var controls_layer=put(Control.new(),0,1010,1200,660)
+  controls_layer.scale.y=1.6
+  ui=controls_layer
+  compact_controls(g,total,changed)
+  ui=root_ui
+ if drawer=="chat": compact_chat()
+ elif drawer in ["stats","history","log","admin"]: tournament_panel(g)
+ if g.phase=="end":
+  var tw=ui.get_child(0).create_tween()
+  tw.tween_interval(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
+  tw.tween_callback(final_view)
+
+func shortcuts(g,total,slider,x,y,spacing,h,font):
+ var l=g.legal
+ var amounts=[l.min,2*g.bb,3*g.bb,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max]
+ for j in 6:
+  bet_button(["Min","2 BB","3 BB","½ pot","Pot","Tapis"][j],x+j*spacing,y,spacing-5,h,slider.set_value.bind(clamp(amounts[j],l.min,l.max)),false,font)
 
 func compact_table(g,changed,reveal):
  if changed and g.turn==state.me: drawer=""
@@ -1478,9 +1556,7 @@ func compact_controls(g,total,changed):
  var label="Relancer à" if g.price else "Miser"
  var confirm=bet_button(label+"\n"+str(int(wager)),946,545,239,98,confirm_raise.bind(g.id,g.seq),true,26)
  slider.value_changed.connect(func(v): wager=v;confirm.text=label+"\n"+str(int(v)))
- for j in 6:
-  var v=[l.min,2*g.bb,3*g.bb,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
-  bet_button(["Min","2 BB","3 BB","½ pot","Pot","Tapis"][j],432+j*85,535,81,65,slider.set_value.bind(clamp(v,l.min,l.max)),false,20)
+ shortcuts(g,total,slider,432,535,85,65,20)
 
 func compact_chat():
  panel(287,68,626,456,INK,GOLD)

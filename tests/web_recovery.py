@@ -41,6 +41,8 @@ with sync_playwright() as pw:
         click(*( (420,234) if mobile else (480,320) ))
         until(lambda: states)
         initial = states[-1]
+        # Receiving the network frame precedes the next Godot frame.
+        page.wait_for_function("() => !!sessionStorage.getItem('rgpoker-session')")
         credentials = page.evaluate("JSON.parse(sessionStorage.getItem('rgpoker-session'))")
         assert credentials["code"] == initial["code"] and credentials["token"]
         old_count = len(states)

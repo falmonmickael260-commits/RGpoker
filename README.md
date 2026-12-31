@@ -1,6 +1,6 @@
 # Royale • RGpoker
 
-Texas Hold’em No Limit privé pour 2 à 10 amis. Uniquement des jetons fictifs. Client Godot 4.4.1 en GDScript et serveur autoritaire Node.js 24. La version Web compilée se trouve dans `server/web`. Le serveur diffuse le jeu et les WebSockets sur le même port.
+Texas Hold’em No Limit privé pour 2 à 100 inscrits sur une ou plusieurs tables (capacité de production à qualifier). Uniquement des jetons fictifs. Client Godot 4.4.1 en GDScript et serveur autoritaire Node.js 24. La version Web compilée se trouve dans `server/web`. Le serveur diffuse le jeu et les WebSockets sur le même port.
 
 ## Accès du propriétaire
 
@@ -17,11 +17,17 @@ En local, créer server/.env avec une ligne OWNER_KEY suivie du signe égal et d
 
 Dans le salon, le propriétaire ouvre **Gérer**. Le réglage initial est de 20 000 jetons avec blindes 10/20. Les options de capital sont 5 000, 10 000 et 20 000 jetons. Les départs possibles sont 10/20, 20/40 ou 50/100. Un changement de capital ou de niveau réinitialise les accords. Le verrou bloque les nouvelles entrées et préserve le retour des invités déjà inscrits. Retirer un invité invalide sa session et ferme les entrées. Après une réouverture, toute personne ayant le code peut à nouveau demander une place.
 
-Le tournoi se poursuit sans pause automatique à 30 minutes.
+Les nouveaux tournois démarrent avec des niveaux de quatre minutes. La hausse s’applique à la main suivante. Les anciennes sauvegardes sans durée explicite gardent sept minutes. Aucun arrêt automatique après 30 minutes.
 
-À la table, **Tournoi** permet de consulter le classement provisoire, de parcourir les douze dernières mains terminées (tableau et gains par pot), ou de lire le journal des actions récentes. L’hôte peut y suspendre la partie, puis la reprendre au centre. Les deux chronomètres sont arrêtés pendant la pause. La coupure de la connexion de l’hôte met fin à une pause manuelle. L’horloge de décision reste de 30 secondes.
+**Gérer** permet de choisir 4, 6, 8 ou 10 places par table. Si le nombre de joueurs dépasse cette limite, le serveur répartit les sièges et attend la fin de toutes les mains pour transférer les joueurs et fusionner les tables. Les tables les plus rapides peuvent donc attendre. Le classement général reste disponible dans **Tournoi**.
 
-La combinaison personnelle est calculée côté serveur dès le flop et transmise uniquement à son titulaire. Lorsqu’aucune mise supplémentaire n’est possible et que plusieurs joueurs restent, le serveur retourne leurs cartes et révèle chaque rue à 1,9 seconde d’intervalle. Les pourcentages représentent la part moyenne du pot principal, égalités incluses. Ils excluent les pots secondaires. Le calcul avant le flop échantillonne 2 000 tableaux. Après le flop il parcourt toutes les suites possibles à partir des seules cartes publiques. Les cartes brûlées et couchées restent inconnues. Ce calcul indicatif n’intervient jamais dans le tirage ni dans les gains.
+La diffusion est désactivée par défaut. Le réglage **Public** autorise toute personne disposant du code du salon à observer avec 0, 15 ou 30 secondes de délai. Pour regarder, saisir le code dans **Rejoindre** puis choisir **Observer**. Le flux ne contient aucune carte de poche. Pour une partie privée sans spectateurs, conserver **Public fermé**.
+
+À la table, **Tournoi** permet de consulter le classement provisoire, de parcourir les douze dernières mains terminées (tableau et gains par pot), ou de lire le journal des actions récentes. L’hôte peut y suspendre la partie, puis la reprendre au centre. Les deux chronomètres sont arrêtés pendant la pause. La coupure de la connexion de l’hôte met fin à une pause manuelle. Le délai de décision est de 30 secondes par défaut. L’hôte peut choisir 15, 30, 45 ou 60 secondes et une réserve individuelle de 0, 15, 30 ou 60 secondes. Le bouton + s active la réserve pour le tour courant. Le temps supplémentaire non consommé reste disponible.
+
+Une pré-action s’annule à la rue suivante, après une pause ou à la reconnexion. Un suivi préparé exige un coût identique au moment de jouer. Le choix Parole ou fold reste valable en cas de relance.
+
+La combinaison personnelle est calculée côté serveur dès le flop et transmise uniquement à son titulaire. Lorsqu’aucune mise supplémentaire n’est possible et que plusieurs joueurs restent, le serveur retourne leurs cartes et révèle chaque rue à 1,9 seconde d’intervalle. Les deux valeurs indiquent les chances de victoire seule et d’égalité pour le pot principal. Le calcul énumère tous les tableaux possibles avec les seules cartes révélées. Avant le flop, il utilise au maximum deux tâches simultanées et omet les résultats tardifs. Les cartes brûlées et couchées restent inconnues. Ce calcul indicatif n’intervient jamais dans le tirage ni dans les gains.
 
 Dans **Paramètres**, choisir le son, le volume d’ambiance, les vibrations, le tapis et le dos des cartes. Les vibrations et le plein écran dépendent de la compatibilité du navigateur. Sur un téléphone compatible, le menu du navigateur permet d’ajouter le jeu à l’écran d’accueil. Il faut une connexion réseau pour jouer. Le conteneur précompresse les fichiers Web au moment de la construction.
 
@@ -59,7 +65,7 @@ Ouvrir http://localhost:8080 dans deux profils de navigateur distincts. Choisir 
 
 Le serveur envoie un ping WebSocket toutes les 15 secondes. Le client envoie aussi un message toutes les 5 secondes. Après 16 secondes sans réponse, il remplace la connexion et tente de récupérer l’état complet. Les tentatives sont espacées progressivement, jusqu’à environ 10 secondes. Le jeton de reprise aléatoire de 256 bits reste dans user://royale.cfg. Seule son empreinte est conservée sur le serveur. Effacer les données du navigateur ou changer de domaine fait perdre l’accès à cette session.
 
-Une coupure ne suspend pas les 30 secondes de réflexion. À expiration, le serveur choisit parole si possible, sinon abandon de la main. Il ne rejoue jamais automatiquement une mise. Le rôle de propriétaire reste fixe. Avant lancement, une place invitée déconnectée est libérée après 10 minutes. Après lancement elle reste réservée. Les tournois continuent même hors ligne. Les salons vides sans partie sont archivés après 24 h.
+Une coupure ne suspend pas le délai de réflexion. À expiration, le serveur choisit parole si possible, sinon abandon de la main. Il ne rejoue jamais automatiquement une mise. Le rôle de propriétaire reste fixe. Avant lancement, une place invitée déconnectée est libérée après 10 minutes. Après lancement elle reste réservée. Les tournois continuent même hors ligne. Les salons vides sans partie sont archivés après 24 h.
 
 Les fichiers JSON privés contiennent le paquet et les mains. Chaque mutation est écrite et synchronisée dans un fichier temporaire puis renommée avant diffusion. Protéger les sauvegardes et ne jamais exposer /data. Les journaux, le filtrage des origines et la limitation de débit ne remplacent pas un audit de sécurité. Le code à quatre chiffres est une invitation à partager uniquement entre amis.
 
@@ -67,7 +73,7 @@ Les fichiers JSON privés contiennent le paquet et les mains. Chaque mutation es
 
 - `server/engine.js` gère les blindes, les mises, les tours, les pots et le classement. Mélange Fisher-Yates par crypto.randomInt. Évaluation des 21 choix de cinq cartes, puis comparaison des rangs et départage par kickers. Une mise excédentaire sans adversaire est rendue. Chaque niveau de contribution définit ses ayants droit. Le reste du partage est attribué dans le sens du jeu après le bouton.
 - `server/server.js` traite create, join, resume, ready, start, chat, fold, check, call, raise, again et leave. Une relance contient le total visé pour la rue. Chaque action exige la bonne session, le bon siège, le bon tournoi et le numéro de séquence courant. Le serveur retire le paquet et les mains cachées de chaque réponse. Les spectateurs éliminés n’ont plus de tour.
-- `client/main.gd` construit l’interface adaptative en paysage, gère les préférences et les animations. Les cartes des spectateurs restent masquées tant qu’elles ne sont pas publiquement révélées. Les modes faible, moyen et élevé adaptent les animations. Le mode faible vise 30 images/s, les autres 60.
+- `client/main.gd` construit l’interface adaptative avec table verticale sur les téléphones en portrait, gère les préférences et les animations. Les cartes des spectateurs restent masquées tant qu’elles ne sont pas publiquement révélées. Les modes faible, moyen et élevé adaptent les animations. Le mode faible vise 30 images/s, les autres 60.
 - Pour modifier les blindes, éditer levels (petites blindes) et blind dans engine.js. Les grosses blindes valent le double. Modifier levelMs pour les nouveaux tournois pour changer la durée en millisecondes. Le délai de décision est 30000 dans advance. Pour modifier les options de départ, tenir à jour la validation du serveur, les contrôles du salon et les tests. Ne pas modifier pendant un tournoi.
 - Les douze portraits occupent quatre colonnes et trois lignes dans client/art/players.png. Garder les marges du fichier ou adapter actor et ses rectangles de découpe. La table et la croupière sont dans table.png, le décor dans lounge.png. Images originales générées pour le projet. Les effets de cartes et de jetons, la cloche et le fond de salle ont été générés pour ce jeu puis compressés au format Ogg Vorbis. La victoire utilise win.wav. Polices DejaVu et licence dans art. Licence ws dans server/LICENSE-ws. [Licence Godot](https://godotengine.org/license/).
 
@@ -102,3 +108,12 @@ Le client recalcule la disposition lors des changements de taille. Le mode compa
 La table compacte affiche les mises et les tapis sous chaque pseudo. Le premier nombre est le capital restant, le second la mise de la rue. Chat et Tournoi ouvrent des panneaux refermables avec le même bouton. Les commandes restent en bas. Le raccourci Tapis sélectionne le montant et la relance se confirme séparément.
 
 Depuis la racine, lancer `python tests/responsive.py` avec le serveur local actif, Chromium et Playwright Python. Le test ouvre un salon avec neuf autres clients, change les dimensions pendant la main puis actionne la relance tactile. Il écrit les captures dans /tmp/royale-*.png. Les essais dans Chromium ne remplacent pas une validation sur appareil physique.
+
+
+## Contrôles avant toute livraison
+
+- Vérifier le volume privé et sa sauvegarde hors ligne. Les fichiers de salon contiennent des cartes privées. Les fichiers history enregistrent les mains terminées et ne doivent pas être servis par HTTP. La fermeture archive le salon. Surveiller la croissance du volume.
+- Vérifier /health puis /ready. Une sauvegarde signalée incohérente reste intacte, et /ready renvoie 503 pour permettre une investigation. Tester une copie isolée avant toute restauration. Une seule instance doit écrire dans le volume.
+- Dans server, exécuter npm test puis node load.js. Le second script crée des serveurs locaux isolés et simule des sessions restaurées. Les inscriptions ordinaires restent limitées par adresse IP, notamment à 24 tentatives par minute. Tenir compte du Wi-Fi partagé.
+- Refaire les essais tactiles et de reconnexion sur iOS et Android physiques avant publication. Le jeton de la dernière session est conservé dans le navigateur. Utiliser un profil privé à chaque joueur et uniquement une origine HTTPS de confiance.
+- L’export Web utilise le moteur Godot 4.4.1 du dépôt. Si seul le paquet est remplacé avec --export-pack, actualiser la taille index.pck dans index.html.

@@ -1,6 +1,6 @@
 const test=require('node:test'),a=require('node:assert/strict')
 const {game,act,legal,tick,deck,five,best,blind,settle,deal}=require('./engine')
-const make=n=>game(Array.from({length:n},(_,i)=>({name:'P'+i,skin:i})),0)
+const make=n=>game(Array.from({length:n},(_,i)=>({name:'P'+i,skin:i})),0,{buy:10000})
 const play=(g,x,n)=>act(g,g.turn,g.seq,x,n,g.until-1)
 test('52 cartes, catégories, kickers, roue et égalité',()=>{
  a.equal(new Set(deck()).size,52)
@@ -117,7 +117,7 @@ test('quatre heures simulées à dix sièges avec délais, pauses et restauratio
  const {pause}=require('./engine')
  let now=0,g=make(10),iteration=0,restores=0
  while(now<14400000){
-  if(g.phase==='end')g=game(g.ps,now)
+  if(g.phase==='end')g=game(g.ps,now,{buy:10000})
   const total=g.ps.reduce((sum,p)=>sum+p.stack+p.total,0)
   a.equal(total,100000)
   if(++iteration%19===0){
@@ -149,7 +149,7 @@ test('pas de pause automatique après 30 minutes, action et blindes inchangées'
  a.ok(act(g,turn,seq,'fold',0,due+100))
  a.equal(g.start,0)
  deal(g,2100000)
- a.equal(g.level,5);a.equal(g.bb,200)
+ a.equal(g.level,8);a.equal(g.bb,600)
 })
 test('ancienne pause automatique sauvegardée : reprise immédiate avec temps restant',()=>{
  const {clearLegacyBreak}=require('./engine')
@@ -165,4 +165,12 @@ test('ancienne pause automatique sauvegardée : reprise immédiate avec temps re
  }
  const manual=make(2);manual.paused=15000
  a.ok(!clearLegacyBreak(manual,1800000));a.equal(manual.paused,15000)
+})
+test('nouveaux paramètres et reprise des anciens niveaux',()=>{
+ const g=game([{},{}],0)
+ a.equal(g.ps[0].initial,20000)
+ deal(g,239999);a.equal(g.level,0)
+ deal(g,240000);a.equal(g.level,1)
+ delete g.levelMs
+ deal(g,240000);a.equal(g.level,0)
 })

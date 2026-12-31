@@ -30,11 +30,11 @@ function snapshot(r,i){
  if(!g)return s
  const {deck,ps,...state}=g
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
- const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/420000)
+ const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/(g.levelMs||420000))
  const mine=ps[i]
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
  s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
-  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*420000,
+  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*(g.levelMs||420000),
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?legal(g):null}
  return s
 }
@@ -52,6 +52,10 @@ function sync(r){
  })
 }
 
+function archive(r){
+ const path=dir+"/"+r.code+".json"
+ fs.renameSync(path,path+"."+crypto.randomUUID()+".archive")
+}
 function code(){
  let c
  do c=String(crypto.randomInt(10000)).padStart(4,'0')
@@ -110,7 +114,7 @@ wss.on('connection',(w,req)=>{
      if(limit(ip+'owner',6,60000)||limit('owner-global',40,60000))return error('Trop de tentatives, attends une minute')
      if(typeof m.ownerKey!=='string'||!crypto.timingSafeEqual(Buffer.from(hash(m.ownerKey)),Buffer.from(hash(ownerKey))))return error('Code privé refusé')
      if(rooms.size>=500)return error('Serveur complet')
-     room={code:code(),users:[],host:0,chat:[]};rooms.set(room.code,room)
+     room={buy:20000,code:code(),users:[],host:0,chat:[]};rooms.set(room.code,room)
     }
     if(!room||room.g||room.users.length>=10||a==='join'&&(room.locked||!owned(room)||!online(room.users[0])))return error('Salon fermé ou introuvable')
     if(room.users.some(x=>x.name===m.name.trim()))return error('Pseudo déjà pris')
@@ -131,7 +135,7 @@ wss.on('connection',(w,req)=>{
    const pong={pong:Date.now()}
    if(Number.isSafeInteger(m.echo))pong.echo=m.echo
    w.send(JSON.stringify(pong))
-   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/420000))w.send(JSON.stringify(snapshot(r,i)))
+   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/(r.g.levelMs||420000)))w.send(JSON.stringify(snapshot(r,i)))
    return
   }
   if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
@@ -161,7 +165,7 @@ wss.on('connection',(w,req)=>{
   }else if(a==='leave'&&(!r.g||r.g.phase==='end')){
    if(i===0){
     rooms.delete(r.code)
-    fs.rmSync(dir+'/'+r.code+'.json',{force:true})
+    archive(r)
     for(const user of r.users){
      const peer=peers.get(user.key)
      peers.delete(user.key)
@@ -193,8 +197,8 @@ wss.on('connection',(w,req)=>{
 setInterval(()=>{
  const now=Date.now()
  for(const r of rooms.values()){
-  if(!r.users.some(online)){
-   if(now-r.saved>86400000){rooms.delete(r.code);fs.rmSync(dir+'/'+r.code+'.json',{force:true})}
+  if(!r.g&&!r.users.some(online)){
+   if(now-r.saved>86400000){rooms.delete(r.code);archive(r)}
    continue
   }
   if(r.g&&tick(r.g,now))sync(r)

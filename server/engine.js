@@ -29,9 +29,9 @@ function best(cs){
  }
  return b
 }
-function game(users,now=Date.now(),{buy=10000,first=0}={}){
+function game(users,now=Date.now(),{buy=20000,first=0}={}){
  const ps=users.map((u,i)=>({i,name:u.name,skin:u.skin,stack:buy,played:0,won:0,big:0,high:0,comb:'—',place:0}))
- const g={ps,buy,first,history:[],start:now,hand:0,d:randomInt(ps.length),log:[],seq:0}
+ const g={ps,buy,first,levelMs:240000,history:[],start:now,hand:0,d:randomInt(ps.length),log:[],seq:0}
  deal(g,now)
  return g
 }
@@ -48,7 +48,7 @@ const active=p=>!p.fold&&p.stack>0
 function deal(g,now){
  const {ps}=g
  delete g.equity
- g.level=(g.first||0)+Math.floor((now-g.start)/420000)
+ g.level=(g.first||0)+Math.floor((now-g.start)/(g.levelMs||420000))
  g.bb=2*blind(g.level)
  g.deck=deck();g.board=[];g.result=[];g.hand++;g.phase='play';g.seq++
  for(const p of ps){

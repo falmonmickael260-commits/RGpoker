@@ -9,3 +9,6 @@ Sauvegarde Git complète vérifiée par git bundle verify dans /workspace/origin
 - client/main.gd pilote l’interface, la reconnexion, les skins, le profil local, les effets et la resynchronisation. Deux jeux de contrôles, quatre raccourcis. client/chips.gd et felt.gdshader complètent la table. Tester le tactile et les changements de format sur matériel.
 - Un seul tableau de sièges par salon, limité à dix. Les indices servent aussi à la confidentialité, au chat et aux résultats. Séparer identité et siège avant tout transfert. Historique limité à douze résumés. Absence de registre global de profils.
 - Dockerfile sert server/web précompilé. Toute livraison client exige un nouvel export compatible. /health et le volume /data existent déjà. Tests Node, scripts Godot et navigateur disponibles. Aucun déploiement.
+
+## 2 — Moteur et déconnexions
+server/engine.js, server/server.js, client/main.gd, README et tests associés. Nouveaux salons à 20 000 et 4 minutes, anciens paramètres préservés. Les délais continuent sans connexion. Archivage au lieu de la suppression des salons fermés. 24 tests Node réussis dont reprise serveur, double clic, confidentialité, niveaux et pots. Bascule radio réelle non testée.

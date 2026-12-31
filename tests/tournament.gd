@@ -67,7 +67,7 @@ func run():
   if not await wait_for(func():return app.state.g.seq!=seq or app.state.g.phase=="end",12000):fail("tournament stalled");return
  if app.state.g.phase!="end" or streets.size()!=4:fail("incomplete tournament");return
  if not await wait_for(func():return app.view=="final"):fail("final screen not shown");return
- var winners=app.state.g.ps.filter(func(p):return p.place==1 and p.stack==100000)
+ var winners=app.state.g.ps.filter(func(p):return p.place==1 and p.stack==200000)
  if winners.size()!=1:fail("ranking wrong");return
  app.send({"a":"state"})
  await create_timer(.3).timeout

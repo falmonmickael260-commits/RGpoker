@@ -31,7 +31,7 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  const extra=await connect({a:'join',code,name:'Invité',skin:5})
  const opts={a:'settings',buy:5000,first:1,locked:true}
  extra.put(opts);await wait(()=>extra.error)
- assert.equal(extra.s.buy,10000)
+ assert.equal(extra.s.buy,20000)
  c[0].put(opts);await wait(()=>extra.s.locked)
  assert.equal(extra.s.buy,5000)
  assert.ok((await connect({a:'join',code,name:'Autre',skin:6})).error)

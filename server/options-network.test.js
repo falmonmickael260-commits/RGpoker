@@ -29,7 +29,7 @@ test('Sit & Go, réaction, révélation et inscription tardive via WebSocket',as
    if(m.reaction)w.emoji=m.reaction
   })
   await once(w,'open')
-  w.put({a:code?'join':'create',code,ownerKey:code?undefined:key,name:'Guest'+clients.length,skin:0})
+  w.put({a:code?'join':'create',code,intro:clients.length===1,ownerKey:code?undefined:key,name:'Guest'+clients.length,skin:0})
   await wait(()=>w.s||w.error)
   return w
  }
@@ -45,7 +45,12 @@ test('Sit & Go, réaction, révélation et inscription tardive via WebSocket',as
  await wait(()=>h.error)
  assert.ok(!h.s.g)
  for(const w of clients)w.put({a:'ready'})
- await wait(()=>clients.every(w=>w.s.g))
+ await wait(()=>clients.every(w=>w.s.launchAt))
+ const launchAt=h.s.launchAt
+ assert.ok(clients.every(w=>!w.s.g))
+ assert.ok((await connect(code)).error)
+ await wait(()=>clients.slice(0,4).every(w=>w.s.g),7000)
+ assert.ok(h.s.now>=launchAt)
  assert.ok((await connect(code)).error)
  h.put({a:'reaction',symbol:'♥'})
  await wait(()=>clients[2].emoji==='♥')

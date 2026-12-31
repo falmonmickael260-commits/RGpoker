@@ -1,8 +1,18 @@
 extends Control
 
-const GOLD = Color("efcc86")
+const INDEX=preload("res://art/index.ttf")
+const ARENA=preload("res://arena.tscn")
+const STOCK=preload("res://stock.gdshader")
+var studio=false
+var four_suits=true
+const CLUB=preload("res://art/club.png")
+const ART=preload("res://club_art.gd")
+const FOIL=preload("res://foil.gdshader")
+const DISPLAY=preload("res://art/cinzel.ttf")
+const BODY=preload("res://art/outfit.ttf")
+const GOLD = Color("f6d594")
 const IVORY = Color("fff7e6")
-const INK = Color("091419")
+const INK = Color("061715")
 const DIM = Color("adc0bd")
 const MINT = Color("7fe8bd")
 const SERIF = preload("res://art/DejaVuSerif.ttf")
@@ -126,6 +136,8 @@ func _ready():
     session_code=str(saved_session.get("code",""))
  var saved_token = session_token
  add_child(music)
+ studio=cfg.get_value("p","studio",false)
+ four_suits=cfg.get_value("p","four_suits",true)
  theme_id=cfg.get_value("p","felt",0)
  backs=cfg.get_value("p","backs",0)
  haptics=cfg.get_value("p","haptics",true)
@@ -144,6 +156,8 @@ func _ready():
 func save():
  for pair in [["nick",nick],["skin",skin],["quality",quality],["url",endpoint],["sound",sound]]:
   cfg.set_value("p",pair[0],pair[1])
+ cfg.set_value("p","studio",studio)
+ cfg.set_value("p","four_suits",four_suits)
  cfg.set_value("p","felt",theme_id)
  cfg.set_value("p","backs",backs)
  cfg.set_value("p","haptics",haptics)
@@ -183,6 +197,20 @@ func put(node,x,y,w,h,parent=ui):
   node.mouse_filter = Control.MOUSE_FILTER_IGNORE
  return node
 
+func ornament(design,x,y,w,h,color=GOLD,parent=ui):
+ var node=put(ART.new(),x,y,w,h,parent)
+ node.ink=color
+ node.design=design
+ node.animate=quality>0 and design in ["stars","burst"]
+ return node
+
+func foil(node,w,h):
+ var material=ShaderMaterial.new()
+ material.shader=FOIL
+ material.set_shader_parameter("bounds",Vector2(w,h))
+ material.set_shader_parameter("shimmer",quality==2)
+ node.material=material
+
 func box(bg,border=Color.TRANSPARENT,r=10):
  var style = StyleBoxFlat.new()
  style.bg_color = bg
@@ -202,17 +230,18 @@ func txt(s,x,y,w,h,sz=20,col=IVORY,serif=false,parent=ui):
  l.text = str(s)
  l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
  l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
- l.add_theme_font_override("font",SERIF if serif else SANS)
+ l.add_theme_font_override("font",SERIF if serif else BODY)
  l.add_theme_font_size_override("font_size",sz)
+ if str(s) in ["♛","♥","☺","★","♦"]: l.add_theme_font_override("font",SANS)
  l.add_theme_color_override("font_color",col)
  return l
 
 func btn(s,x,y,w,h,fn,primary=false,sz=20,deferred=true):
  var b = put(Button.new(),x,y,w,h)
  b.text = s
- b.add_theme_font_override("font",SANS)
+ b.add_theme_font_override("font",SANS if s in ["♥","☺","★","⌫"] else BODY)
  b.add_theme_font_size_override("font_size",sz)
- b.add_theme_stylebox_override("normal",box(GOLD if primary else Color("102328f5"),GOLD if primary else Color("7d6948")))
+ b.add_theme_stylebox_override("normal",box(GOLD if primary else Color("0f2725fa"),GOLD if primary else Color("49716a")))
  b.add_theme_stylebox_override("hover",box(IVORY if primary else Color("21423e"),GOLD))
  b.add_theme_stylebox_override("pressed",box(Color("b59052"),GOLD))
  for k in ["font_color","font_hover_color","font_pressed_color"]:
@@ -321,7 +350,12 @@ func reset():
  clock_label = null
  action_time = null
  chat_entry = null
- pic(HALL,-200,-320,logical.x+400,logical.y+640)
+ if view=="home": return
+ if view in ["owner","settings","rules","profile","join","final","lobby"]:
+  pic(CLUB,0,0,logical.x,logical.y)
+  panel(0,0,logical.x,logical.y,Color("03100faf"),Color.TRANSPARENT,0)
+ else:
+  pic(HALL,-200,-320,logical.x+400,logical.y+640)
  panel(-200,-320,logical.x+400,logical.y+640,Color("02090e66"),Color.TRANSPARENT,0)
 
 func toast(s):
@@ -358,24 +392,8 @@ func menu(page="home"):
   compact_profile()
   return
 
- if page=="home" and compact:
-  compact_home()
-  return
  if page=="home":
-  pic(TABLE,-248,276,1290,645)
-  btn("Plein écran",269,644,260,65,fullscreen,false,22)
-  txt("♦",0,46,810,68,58,GOLD)
-  txt("R O Y A L E",0,112,810,104,86,GOLD,true)
-  txt("T E X A S   H O L D ’ E M     /     N O   L I M I T",0,223,810,40,20)
-  panel(980,80,518,740)
-  txt("SALON PRIVÉ",1000,117,478,54,31,GOLD,true)
-  actor(skin,1160,190,126)
-  txt(nick,1170,223,275,44,28)
-  txt("Tournoi privé",1170,271,275,32,18,DIM)
-  btn("Créer un salon",1030,374,418,70,menu.bind("owner"),true,24)
-  for j in range(4):
-   btn(["Rejoindre un salon","Personnaliser mon personnage","Paramètres","Règles du poker"][j],1030,462+73*j,418,58,open_profile.bind("home") if j==1 else menu.bind(["join","profile","settings","rules"][j]))
-  txt("2 – 10 JOUEURS      •      JETONS FICTIFS",1030,758,418,32,16,DIM)
+  club_home()
   return
  panel(190,55,1220,790)
  btn("‹   Retour",225,86,145,52,menu.bind(profile_return if page=="profile" else "home"))
@@ -396,6 +414,8 @@ func menu(page="home"):
  elif page=="settings":
   txt("Adresse du serveur",380,208,840,50)
   var url = input(endpoint,380,270,840,64,240)
+  btn("Table   ·   "+("Croupière" if studio else "Club"),380,342,396,59,appearance.bind(true,url),false,21)
+  btn("Cartes   ·   "+("4 couleurs" if four_suits else "2 couleurs"),824,342,396,59,appearance.bind(false,url),false,21)
   btn("Sons   ·   "+("Oui" if sound else "Non"),380,412,396,65,func(): toggle_sound(url.text))
   btn("Graphismes   ·   "+["Faibles","Moyens","Élevés"][quality],824,412,396,65,func(): cycle_quality(url.text))
   btn("Vibrer   ·   "+("Oui" if haptics else "Non"),380,511,396,70,toggle_vibration.bind(url))
@@ -628,6 +648,13 @@ func set_url(url):
  save()
  menu()
 
+func appearance(table,url):
+ endpoint=url.text
+ if table:studio=not studio
+ else:four_suits=not four_suits
+ save()
+ menu("settings")
+
 func cycle_quality(url):
  endpoint=url
  quality=(quality+1)%3
@@ -698,7 +725,9 @@ func connect_room(a,secret=""):
    cfg.set_value("profiles",scope,secret_id)
    cfg.save("user://royale.cfg")
   pending["profile"]=secret_id
- if a=="create": pending["ownerKey"]=secret
+ if a=="create":
+  pending["intro"]=true
+  pending["ownerKey"]=secret
  authenticating=true
  request_sent=false
  ping_pending=false
@@ -832,7 +861,7 @@ func _process(_delta):
    # Only compare visible fields. Clock and acknowledgement packets alone
    # cannot change a seat, pot or turn and must not recreate the controls.
    if was_authenticating: planned={}
-   if was_authenticating or state.get("rules")!=msg.get("rules") or state.get("profile")!=msg.get("profile") or state.get("delay")!=msg.get("delay") or state.get("cap")!=msg.get("cap") or state.get("ranks")!=msg.get("ranks") or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
+   if was_authenticating or state.get("launchAt")!=msg.get("launchAt") or state.get("rules")!=msg.get("rules") or state.get("profile")!=msg.get("profile") or state.get("delay")!=msg.get("delay") or state.get("cap")!=msg.get("cap") or state.get("ranks")!=msg.get("ranks") or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
     render_needed=true
    state=msg
    sync_time=now
@@ -923,14 +952,43 @@ func _process(_delta):
     fx(4)
     buzz(160)
 
+func ceremony():
+ var cx=logical.x/2
+ var cy=logical.y/2
+ var mask=panel(0,0,logical.x,logical.y,Color("020e0cba"),Color.TRANSPARENT,0)
+ mask.mouse_filter=Control.MOUSE_FILTER_STOP
+ txt("R G   P O K E R",cx-320,cy-235,640,65,41,GOLD).add_theme_font_override("font",DISPLAY)
+ ornament("motif",cx-220,cy-153,440,20)
+ ornament("stars",cx-500,cy-290,1000,580)
+ var label=txt("",cx-250,cy-140,500,280,210,GOLD)
+ label.add_theme_font_override("font",DISPLAY)
+ label.pivot_offset=Vector2(250,140)
+ foil(label,500,280)
+ txt(state.rules.mode+"   •   %d joueurs"%state.users.size(),cx-410,cy+135,820,60,32,IVORY)
+ txt("Blindes %d / %d    ·    %d jetons"%[[10,20,30,50][state.first],[20,40,60,100][state.first],state.buy],cx-410,cy+200,820,47,24,MINT)
+ var remaining=clampf((state.launchAt-state.now)/1000.0,0,3)
+ var tw=label.create_tween()
+ for n in range(ceili(remaining),0,-1):
+  var span=minf(remaining-n+1,1.0)
+  tw.tween_callback(label.set_text.bind(str(n)))
+  if quality:
+   tw.tween_property(label,"scale",Vector2.ONE,.32*span).from(Vector2(1.34,1.34)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+   tw.tween_interval(.68*span)
+  else: tw.tween_interval(span)
+ tw.tween_callback(label.set_text.bind("♠"))
+
 func lobby():
  view="lobby"
  reset()
+ if state.has("launchAt"):
+  drawer=""
+  ceremony()
+  return
  if compact:
   compact_lobby()
   return
  fullscreen_button(1245,28)
- txt("R O Y A L E",30,20,300,65,35,GOLD,true)
+ txt("RG POKER",30,20,300,65,35,GOLD).add_theme_font_override("font",DISPLAY)
  btn("Quitter",1380,28,170,54,home)
  panel(50,108,1130,734)
  txt("VOTRE CODE",100,128,250,42,18,DIM)
@@ -1035,9 +1093,15 @@ func fly(p,origin,delay=0.0):
  tw.tween_property(p,"modulate:a",1,.05)
  tw.tween_property(p,"position",target,.29).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
-func card(c,x,y,w,lit,delay=-1.0):
+func card(c,x,y,w,lit,delay=-1.0,origin=Vector2(571,207)):
  var h=w*1.41
- var p=panel(x,y,w,h,Color("fffaf0") if c else [Color("662132"),Color("142f60"),Color("14624d")][backs],GOLD if lit or not c else IVORY,6)
+ var p=panel(x,y,w,h,Color("fffefb") if c else [Color("662132"),Color("142f60"),Color("14624d")][backs],GOLD if lit or not c else IVORY,6)
+ p.pivot_offset=Vector2(w*.5,h*.5)
+ if c and quality:
+  var paper=ShaderMaterial.new()
+  paper.shader=STOCK
+  paper.set_shader_parameter("inset",lit)
+  p.material=paper
  if w>=35 and quality>0 and not lit:
   var shade=p.get_theme_stylebox("panel").duplicate()
   shade.shadow_color=Color("00000080")
@@ -1055,17 +1119,28 @@ func card(c,x,y,w,lit,delay=-1.0):
   p.add_theme_stylebox_override("panel",s)
  if c:
   var suit={"s":"♠","c":"♣","h":"♥","d":"♦"}[c[1]]
-  var col=Color("c12440") if c[1] in ["h","d"] else INK
-  txt("10" if c[0]=="T" else c[0],0,0,w,h*.49,int(w*.54),col,true,p)
-  txt(suit,0,h*.4,w,h*.57,int(w*.68),col,false,p)
- else: txt("♦",0,0,w,h,int(.7*w),GOLD,false,p)
- if delay>=0: fly(p,Vector2(571,207),delay)
+  var col=Color("d5173d") if c[1] in ["h","d"] else Color("101829")
+  if four_suits:
+   if c[1]=="d":col=Color("105bd9")
+   if c[1]=="c":col=Color("008152")
+  var rank="10" if c[0]=="T" else c[0]
+  var large=w>=50
+  var rank_font=int(w*(.60 if rank=="10" else .70))
+  var index_label=txt(rank,0,-h*.017,w*(.77 if large else 1.0),h*.55,rank_font,col,false,p)
+  index_label.add_theme_font_override("font",INDEX)
+  if large:
+   txt(suit,w*.66,h*.025,w*.31,h*.25,int(w*.27),col,false,p).add_theme_font_override("font",SANS)
+  txt(suit,0,h*.414,w,h*.58,int(w*.72),col,false,p).add_theme_font_override("font",SANS)
+ else:
+  if quality and w>=30: ornament("backs",0,0,w,h,Color("ffe7b57b"),p)
+  txt("♠",0,0,w,h,int(.7*w),GOLD,false,p).add_theme_font_override("font",SANS)
+ if delay>=0: fly(p,origin,delay)
  return p
 
 func chip(x,y,amount=10):
  var p=put(CHIPS.new(),x,y,25,25)
  p.amount=amount
- p.tint=Color("2067a3") if amount>=1000 else (Color("338168") if amount>=100 else Color("b82e40"))
+ p.tint=Color("222432") if amount>=5000 else (Color("1960ce") if amount>=1000 else (Color("14815f") if amount>=100 else Color("c31c36")))
  return p
 
 func page_shift(delta):
@@ -1136,11 +1211,14 @@ func table_view():
  if upright:
   portrait_table(g,changed,reveal)
   return
+ if not studio:
+  club_table(g,changed,reveal)
+  return
  if compact:
   compact_table(g,changed,reveal)
   return
  panel(15,9,1560,64)
- txt("R O Y A L E",25,12,225,56,26,GOLD,true)
+ txt("RG POKER",25,12,225,56,26,GOLD).add_theme_font_override("font",DISPLAY)
  txt("Main %d   •   %d en jeu"%[g.hand,g.ps.filter(func(p):return p.stack+p.total>0).size()],243,14,285,53,19)
  clock_label=txt("",545,14,625,52,21,GOLD)
  network_label=txt("",1183,14,115,52,18,MINT)
@@ -1390,7 +1468,12 @@ func final_view():
  var ranking=state.g.ps.duplicate()
  ranking.sort_custom(func(a,b): return a.place<b.place)
  var win=ranking[0]
- txt("♛",60,95,463,140,110,GOLD)
+ panel(36,78,515,777,Color("021815ec"),GOLD,27)
+ ornament("corner",36,78,515,777)
+ ornament("motif",103,208,375,18)
+ if quality:ornament("burst",25,25,550,450)
+ var crown=txt("♛",60,76,463,140,110,GOLD)
+ foil(crown,463,140)
  var champ=actor(win.skin,290,244,336)
  if quality: celebration()
  fly(champ,Vector2(120,890))
@@ -1407,18 +1490,58 @@ func final_view():
  if state.host==state.me: btn("Exporter",1078,785,404,58,export_results)
  if state.host==state.me: btn("Rejouer",1078,704,404,68,send.bind({"a":"again"}),true)
 
-func compact_home():
- pic(TABLE,-198,167,988,494)
- btn("Plein écran",171,414,270,77,fullscreen,false,26)
- txt("R O Y A L E",0,17,605,91,67,GOLD,true)
- txt("TEXAS HOLD’EM    •    NO LIMIT",0,107,605,48,24)
- panel(640,19,532,621)
- actor(skin,743,30,112)
- txt(nick,816,53,332,58,32)
- txt("2 – 10 joueurs",816,110,332,40,23,DIM)
- btn("Créer un salon",668,185,476,82,menu.bind("owner"),true,29)
- for j in 4:
-  btn(["Rejoindre un salon","Personnage","Paramètres","Règles du poker"][j],668,281+87*j,476,75,open_profile.bind("home") if j==1 else menu.bind(["join","profile","settings","rules"][j]),false,27)
+func club_home():
+ var outer=ui
+ var canvas=put(Control.new(),0,0,1200,660)
+ canvas.scale=logical/Vector2(1200,660)
+ ui=canvas
+ pic(CLUB,0,0,1200,660)
+ if quality==2: ornament("stars",0,0,683,630)
+ var mark=txt("RG",38,54,170,114,92,GOLD)
+ mark.add_theme_font_override("font",DISPLAY)
+ foil(mark,170,114)
+ var title=txt("POKER",197,54,345,114,92,IVORY)
+ title.add_theme_font_override("font",DISPLAY)
+ title.add_theme_color_override("font_shadow_color",Color("010806"))
+ title.add_theme_constant_override("shadow_offset_y",3)
+ ornament("motif",56,42,468,14,Color("dcb672"))
+ txt("T E X A S   H O L D ’ E M     •     N O   L I M I T",41,162,502,39,19,GOLD)
+ var frame=panel(694,29,468,602,Color("041512f5"),Color("c49c59"),22)
+ var trim=frame.get_theme_stylebox("panel")
+ trim.shadow_size=20
+ trim.shadow_color=Color("01080597")
+ ornament("corner",694,29,468,602,Color("b59353"))
+ panel(736,64,100,100,Color("133831"),GOLD,50)
+ var face=actor(skin,786,54,86)
+ txt("VOTRE PROFIL",854,63,254,26,16,GOLD).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+ txt(nick,853,87,264,48,31,IVORY).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+ txt("Personnaliser   ›",854,134,264,26,19,MINT).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+ var edit=btn("",728,55,390,112,open_profile.bind("home"))
+ for key in ["normal","hover","pressed","focus"]: edit.add_theme_stylebox_override(key,StyleBoxEmpty.new())
+ edit.tooltip_text="Modifier le pseudo et le personnage"
+ var play=btn("Créer un salon",730,190,396,80,menu.bind("owner"),true,28)
+ var metal=put(Panel.new(),0,0,396,80,play)
+ metal.show_behind_parent=true
+ metal.add_theme_stylebox_override("panel",box(IVORY,GOLD,14))
+ foil(metal,396,80)
+ play.add_theme_stylebox_override("normal",StyleBoxEmpty.new())
+ ornament("plus",23,23,34,34,INK,play)
+ var join=btn("Rejoindre un salon",730,285,396,80,menu.bind("join"),false,27)
+ join.add_theme_stylebox_override("normal",box(Color("11483b"),Color("62af83"),14))
+ ornament("exit",19,25,30,30,GOLD,join)
+ ornament("motif",742,388,372,16,Color("846e44"))
+ for j in 3:
+  var y=417+j*53
+  var b=btn("",729,y,398,50,[menu.bind("settings"),menu.bind("rules"),fullscreen][j])
+  b.add_theme_stylebox_override("normal",StyleBoxEmpty.new())
+  ornament(["sliders","book","expand"][j],13,12,26,26,GOLD,b)
+  txt(["Paramètres","Règles du poker","Plein écran"][j],59,0,285,50,23,IVORY,false,b).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+  txt("›",350,0,38,47,32,GOLD,false,b)
+ txt("2 à 100 joueurs    •    Jetons fictifs",731,579,394,29,18,DIM)
+ if quality:
+  frame.modulate.a=.4
+  frame.create_tween().tween_property(frame,"modulate:a",1,.32)
+ ui=outer
 
 func toggle_drawer(which):
  drawer="" if drawer==which else which
@@ -1426,7 +1549,16 @@ func toggle_drawer(which):
 
 func portrait_table(g,changed,reveal):
  panel(10,10,1180,2260,Color("061a18f8"),Color("96723f"),30)
- pic(TABLE,-440,320,2080,1350)
+ if studio:
+  pic(TABLE,-440,320,2080,1350)
+ else:
+  var surface=pic(preload("res://art/arena.png"),0,1950,1790,1200)
+  surface.rotation=-PI/2
+  var fabric=ShaderMaterial.new()
+  fabric.shader=preload("res://arena.gdshader")
+  var tint=state.rules.theme if state.rules.theme>=0 else theme_id
+  fabric.set_shader_parameter("tint",[Color("00915e"),Color("297cca"),Color("be3557")][tint])
+  surface.material=fabric
  panel(12,12,1176,152,INK,GOLD)
  network_label=txt("",24,22,208,59,30,MINT)
  txt("Main %d"%g.hand,24,80,208,62,31,GOLD)
@@ -1495,6 +1627,40 @@ func shortcuts(g,total,slider,x,y,spacing,h,font):
  var amounts=[l.min,2*g.bb,3*g.bb,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max]
  for j in 6:
   bet_button(["Min","2 BB","3 BB","½ pot","Pot","Tapis"][j],x+j*spacing,y,spacing-5,h,slider.set_value.bind(clamp(amounts[j],l.min,l.max)),false,font)
+
+func club_table(g,changed,reveal):
+ var outer=ui
+ var arena=put(ARENA.instantiate(),0,62 if compact else 79,1200,468 if compact else 672)
+ ui=arena
+ var total=arena.render(self,g,reveal)
+ ui=outer
+ previous=g.ps.duplicate(true)
+ if compact:
+  panel(0,0,1200,62,INK,Color("285247"),0)
+  txt("Main %d"%g.hand,7,4,144,55,22,GOLD)
+  network_label=txt("",151,4,132,55,20,MINT)
+  clock_label=txt("",278,4,617,55,22,IVORY)
+  btn("Tournoi",905,3,155,57,toggle_drawer.bind("stats"),drawer in ["stats","history","log"],23)
+  btn("Chat",1066,3,126,57,toggle_drawer.bind("chat"),drawer=="chat",23)
+  compact_controls(g,total,changed)
+  if drawer=="chat":compact_chat()
+ else:
+  panel(12,9,1576,64)
+  txt("RG POKER",26,12,225,56,30,GOLD).add_theme_font_override("font",DISPLAY)
+  txt("Main %d   ·   %d en jeu"%[g.hand,g.ps.filter(func(p):return p.stack+p.total>0).size()],248,14,285,53,21)
+  clock_label=txt("",545,14,625,52,21,IVORY)
+  network_label=txt("",1183,14,115,52,18,MINT)
+  btn("Tournoi",1302,14,164,52,toggle_drawer.bind("stats"),drawer!="",20)
+  fullscreen_button(1480,14)
+  panel(1200,89,374,267)
+  txt("Historique",1214,97,346,45,22,GOLD,true)
+  var lines=g.log.slice(-6)
+  for j in lines.size(): txt(lines[j],1210,145+j*32,355,31,17,IVORY if j==lines.size()-1 else DIM)
+  chat(366)
+  controls(g,total,changed)
+ if drawer in ["stats","history","log","admin"]: tournament_panel(g)
+ if g.phase=="end":
+  arena.create_tween().tween_callback(final_view).set_delay(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
 
 func compact_table(g,changed,reveal):
  if changed and g.turn==state.me: drawer=""

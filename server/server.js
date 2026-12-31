@@ -64,6 +64,7 @@ for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.
  if(!owned(r)&&!r.g){unavailable.add(r.code);continue}
  if(r.g?.paused&&!r.g.breakUntil)toggle(r.g,Date.now())
  for(const u of r.users){u.ready=false;u.off=Date.now();u.seat??=crypto.randomUUID()}
+ delete r.launchAt
  profiles.finish(r)
  rooms.set(r.code,r)
 }
@@ -72,7 +73,7 @@ const online=u=>peers.get(u.key)?.readyState===1
 const actionId=g=>g.id+":"+g.seq
 function snapshot(r,i){
  const uid=i,[g,seat]=locate(r.g,i),now=Date.now()
- const s={now,profile:profiles.view(r.users[i]),rules:options(r),capacity:capacity(r),delay:r.delay??-1,cap:r.cap||10,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const s={now,launchAt:r.launchAt,profile:profiles.view(r.users[i]),rules:options(r),capacity:capacity(r),delay:r.delay??-1,cap:r.cap||10,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
  if(i===0&&owned(r)&&r.g){
   s.monitor=(r.g.tables||[r.g]).map((g,j)=>({
    table:j+1,phase:g.phase,until:g.until,actor:g.ps[g.turn]?.name||'—',
@@ -207,7 +208,12 @@ function limit(key,max,period=10000){
  if(!x||x.end<now){x={n:0,end:now+period};rates.set(key,x)}
  return ++x.n>max
 }
+function begin(r){
+ if(r.intro)r.launchAt=Date.now()+3000
+ else launch(r)
+}
 function launch(r){
+ delete r.launchAt
  for(const u of r.users){delete u.stats;delete u.finalist}
  r.g=start(r.users,Date.now(),{...options(r),cap:r.cap,buy:r.buy||10000,first:r.first,turnMs:r.turnMs,bankMs:r.bankMs})
  r.g.tracked=true
@@ -251,9 +257,9 @@ wss.on('connection',(w,req)=>{
      if(limit(ip+'owner',6,60000)||limit('owner-global',40,60000))return error('Trop de tentatives, attends une minute')
      if(typeof m.ownerKey!=='string'||!crypto.timingSafeEqual(Buffer.from(hash(m.ownerKey)),Buffer.from(hash(ownerKey))))return error('Code privé refusé')
      if(rooms.size>=500)return error('Serveur complet')
-     room={buy:20000,code:code(),users:[],host:0,chat:[]};rooms.set(room.code,room)
+     room={intro:m.intro===true,buy:20000,code:code(),users:[],host:0,chat:[]};rooms.set(room.code,room)
     }
-    if(!room||room.g&&!lateOpen(room.g,Date.now())||room.users.length>=capacity(room)||a==='join'&&(room.locked||!owned(room)||!room.g&&!online(room.users[0])))return error('Salon fermé ou introuvable')
+    if(!room||room.launchAt||room.g&&!lateOpen(room.g,Date.now())||room.users.length>=capacity(room)||a==='join'&&(room.locked||!owned(room)||!room.g&&!online(room.users[0])))return error('Salon fermé ou introuvable')
     if(room.users.some(x=>x.name===m.name.trim()))return error('Pseudo déjà pris')
     const profile=typeof m.profile==='string'&&/^[a-f0-9]{64}$/.test(m.profile)?hash('profile:'+m.profile):null
     if(profile&&room.users.some(x=>x.profile===profile))return error('Profil déjà inscrit')
@@ -279,6 +285,7 @@ wss.on('connection',(w,req)=>{
    if(r.g&&!r.g.tables&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/(r.g.levelMs||420000)))w.send(JSON.stringify(snapshot(r,i)))
    return
   }
+  if(r.launchAt&&a!=='leave')return error('Départ imminent')
   if(a==='reaction'&&['♥','☺','★'].includes(m.symbol)&&!limit('reaction'+u.key,5)){
    const [g,seat]=locate(r.g,i)
    if(r.g&&!g)return error('Table terminée')
@@ -327,12 +334,13 @@ wss.on('connection',(w,req)=>{
    r.locked=true;r.chat=[];note(r,guest.name+' retiré • entrées verrouillées')
   }else if(a==='ready'&&!r.g){
    u.ready=!u.ready
-   if(options(r).mode==='Sit & Go'&&r.users.length===capacity(r)&&owned(r)&&r.users.every(x=>online(x)&&x.ready))launch(r)
+   if(options(r).mode==='Sit & Go'&&r.users.length===capacity(r)&&owned(r)&&r.users.every(x=>online(x)&&x.ready))begin(r)
   }else if(a==='start'&&!r.g&&owned(r)&&i===0&&options(r).mode!=='Sit & Go'&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
-   launch(r)
+   begin(r)
   }else if(a==='again'&&owned(r)&&i===0&&r.g?.phase==='end'){
    delete r.g;r.users=r.users.filter(x=>!x.left);r.chat=[];r.users.forEach(x=>x.ready=false);note(r,'Nouveau tournoi')
   }else if(a==='leave'&&(!r.g||r.g.phase==='end')){
+   delete r.launchAt
    if(i===0){
     rooms.delete(r.code)
     archive(r)
@@ -374,12 +382,19 @@ wss.on('connection',(w,req)=>{
  w.on('close',()=>{
   if(!u||peers.get(u.key)!==w)return
   if(u===r.users[0]&&r.g?.paused&&!r.g.breakUntil){toggle(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
+  delete r.launchAt
   peers.delete(u.key);u.ready=false;u.off=Date.now();note(r,u.name+' hors ligne');sync(r)
  })
 })
 setInterval(()=>{
  const now=Date.now()
  for(const r of rooms.values()){
+  if(r.launchAt&&now>=r.launchAt){
+   if(owned(r)&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready))launch(r)
+   else delete r.launchAt
+   sync(r)
+   continue
+  }
   if(!r.g&&!r.users.some(online)){
    if(now-r.saved>86400000){rooms.delete(r.code);archive(r)}
    continue

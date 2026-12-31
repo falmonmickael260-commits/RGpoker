@@ -28,7 +28,7 @@ const online=u=>peers.get(u.key)?.readyState===1
 const actionId=g=>g.id+":"+g.seq
 function snapshot(r,i){
  const g=r.g, now=Date.now()
- const s={now,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const s={now,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
  if(!g)return s
  const {deck,ps,...state}=g
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
@@ -41,11 +41,35 @@ function snapshot(r,i){
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?{...legal(g),actionId:actionId(g)}:null}
  return s
 }
+// Exact preflop enumeration never holds up a hand. Drop obsolete jobs.
+const calculating=new WeakSet()
+let workers=0
+function requestOdds(r,g){
+ if(g?.phase!=='runout'||g.board.length||g.win||workers>=2||calculating.has(g))return
+ const {Worker}=require('node:worker_threads')
+ const worker=new Worker(require.resolve('./equity'))
+ workers++;calculating.add(g)
+ const hand=g.hand
+ worker.once('exit',()=>{workers--;calculating.delete(g)})
+ worker.once('error',()=>console.warn('Calcul interrompu'))
+ worker.once('message',result=>{
+  worker.terminate()
+  if(g.phase==='runout'&&g.hand===hand&&!g.board.length&&rooms.get(r.code)===r){
+   Object.assign(g,result)
+   broadcast(r)
+  }
+ })
+ worker.postMessage(g.ps.filter(p=>!p.fold).map(({i,cards})=>({i,cards})))
+}
 function sync(r){
  r.saved=Date.now()
  const f=dir+'/'+r.code+'.json'
  fs.writeFileSync(f+'.tmp',JSON.stringify(r),{mode:0o600,flush:true})
  fs.renameSync(f+'.tmp',f)
+ requestOdds(r,r.g)
+ broadcast(r)
+}
+function broadcast(r){
  r.users.forEach((u,i)=>{
   const w=peers.get(u.key)
   if(w?.readyState===1){
@@ -152,9 +176,11 @@ wss.on('connection',(w,req)=>{
    note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
   }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
    if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
-   if(m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+   const turnMs=m.turnMs??r.turnMs??30000,bankMs=m.bankMs??r.bankMs??30000
+   if(![15000,30000,45000,60000].includes(turnMs)||![0,15000,30000,60000].includes(bankMs))return error('Durées invalides')
+   if(turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
     r.users.forEach(x=>x.ready=false)
-    r.buy=m.buy;r.first=m.first
+    r.turnMs=turnMs;r.bankMs=bankMs;r.buy=m.buy;r.first=m.first
     note(r,'Nouveaux réglages • confirmez à nouveau')
    }
    r.locked=m.locked
@@ -168,7 +194,7 @@ wss.on('connection',(w,req)=>{
    r.locked=true;r.chat=[];note(r,guest.name+' retiré • entrées verrouillées')
   }else if(a==='ready'&&!r.g)u.ready=!u.ready
   else if(a==='start'&&!r.g&&owned(r)&&i===0&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
-   r.g=game(r.users,Date.now(),{buy:r.buy,first:r.first});r.g.id=crypto.randomUUID();note(r,'Tournoi lancé')
+   r.g=game(r.users,Date.now(),{buy:r.buy,first:r.first,turnMs:r.turnMs,bankMs:r.bankMs});r.g.id=crypto.randomUUID();note(r,'Tournoi lancé')
   }else if(a==='again'&&owned(r)&&i===0&&r.g?.phase==='end'){
    delete r.g;r.users=r.users.filter(x=>!x.left);r.chat=[];r.users.forEach(x=>x.ready=false);note(r,'Nouveau tournoi')
   }else if(a==='leave'&&(!r.g||r.g.phase==='end')){

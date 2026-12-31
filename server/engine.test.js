@@ -106,7 +106,7 @@ test('pause, reprise, capital choisi, tapis progressif et historique',()=>{
  play(g,'raise',5000);play(g,'call')
  for(const size of [0,3,4]){
   a.equal(g.phase,'runout');a.equal(g.board.length,size)
-  a.ok(Math.abs(Object.values(g.equity).reduce((s,n)=>s+n,0)-100)<.2)
+  if(size) a.ok(Math.abs(Object.values(g.equity).reduce((s,n)=>s+n,0)-100)<.2)
   tick(g,g.until)
  }
  a.equal(g.board.length,5);a.equal(g.history[0].hand,1)
@@ -173,4 +173,28 @@ test('nouveaux paramètres et reprise des anciens niveaux',()=>{
  deal(g,240000);a.equal(g.level,1)
  delete g.levelMs
  deal(g,240000);a.equal(g.level,0)
+})
+test('réserve manuelle, reliquat et expiration sans pause',()=>{
+ const g=game([{},{}],0,{turnMs:15000})
+ const i=g.turn,seq=g.seq
+ a.ok(act(g,i,seq,'bank',0,5000))
+ a.equal(g.until,45000)
+ a.ok(!act(g,i,g.seq,'bank',0,6000))
+ a.ok(!act(g,i,seq,'call',0,7000))
+ a.ok(act(g,i,g.seq,'call',0,25000))
+ a.equal(g.ps[i].bank,20000)
+ a.equal(g.until,40000)
+ a.ok(act(g,g.turn,g.seq,'bank',0,39000))
+ tick(g,70000)
+ a.equal(g.board.length,3)
+ a.equal(g.ps[g.bbSeat].bank,0)
+})
+test('énumération complète des tableaux publics',()=>{
+ const {odds}=require('./equity')
+ const ps=[{i:0,cards:['As','Ah']},{i:2,cards:['Ac','Ad']}]
+ const o=odds(ps,[])
+ a.equal(o.cases,1712304)
+ a.equal(o.win[0],o.win[2])
+ a.equal(o.tie[0],o.tie[2])
+ a.ok(o.tie[0]>90)
 })

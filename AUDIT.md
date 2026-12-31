@@ -18,3 +18,6 @@ server/server.js, server/network.test.js et client/main.gd. Identifiant tournoi 
 
 ## 4 — Interface, première passe
 client/main.gd et client/felt.gdshader. Éclairage du feutre, zone sûre mobile native, six raccourcis dans les deux dispositions. tests/betting.gd exécuté avec Godot 4.4.1 en 1600×900 et 844×390, double clic, resynchronisation et reconnexion réussis. Ressources signalées à la sortie du processus. Rendu, FPS, appareils et animations supplémentaires non validés.
+
+## 5 — Décisions et probabilités
+client/main.gd, server/engine.js, equity.js, server.js et engine.test.js. Durées configurables, réserve individuelle avec reliquat, pré-actions locales invalidées au changement de rue ou de prix pour un suivi précis. Énumération des tableaux publics, victoire et égalité séparées. 26 tests Node réussis. Deux calculs préflop simultanés maximum, valeur omise si indisponible avant le flop. Aucun calcul des chances par pot secondaire. Pré-actions à vérifier sur appareil.

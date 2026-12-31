@@ -61,6 +61,7 @@ var notice
 var music = AudioStreamPlayer.new()
 var current_seq = -1
 var wager = 0
+var planned = {}
 var pending_bet = {}
 var bet_sync_at = 0
 var bet_controls: Array[Control] = []
@@ -388,7 +389,7 @@ func menu(page="home"):
   btn("Dos   ·   "+BACKS[backs],824,605,396,70,customize.bind(false,url),false,21)
   btn("Enregistrer",570,722,460,68,func(): set_url(url.text),true)
  else:
-  var lines = ["Même capital pour tous, 20 000 par défaut. Aucun rachat.","Blindes toutes les 4 min.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","Après 30 secondes, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
+  var lines = ["Même capital pour tous, 20 000 par défaut. Aucun rachat.","Blindes toutes les 4 min.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","À expiration du délai, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
 # Use a real HTML input for entry and profile fields on Web. Unlike the
@@ -685,6 +686,7 @@ func _process(_delta):
  # Drain queued traffic before deciding a connection is dead. Mobile browsers
  # suspend Godot's frame loop when the display locks or the app is backgrounded.
  if wakeup:
+  planned={}
   last_packet=maxi(last_packet,now-CONNECTION_TIMEOUT+5000)
   ping_pending=false
   ping_ms=-1
@@ -740,11 +742,13 @@ func _process(_delta):
     bet_sync_at=0
    # Only compare visible fields. Clock and acknowledgement packets alone
    # cannot change a seat, pot or turn and must not recreate the controls.
-   if was_authenticating or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
+   if was_authenticating: planned={}
+   if was_authenticating or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
     render_needed=true
    state=msg
    sync_time=now
   if received_state:
+   check_plan()
    if render_needed:
     var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
     if is_instance_valid(chat_entry): draft=chat_entry.text
@@ -819,7 +823,7 @@ func _process(_delta):
    var remains=g.until-t
    action_time.text=duration(remains)
    if is_instance_valid(timer_fill):
-    timer_fill.scale.x=clampf(remains/30000.0,0,1)
+    timer_fill.scale.x=clampf(float(remains)/(g.get("turnMs",30000)+g.get("extension",0)),0,1)
     if remains<5500: timer_fill.modulate=Color("ff6548")
    if g.legal and remains<5100 and remains>0 and not warned:
     warned=true
@@ -1088,8 +1092,8 @@ func seat(g,p,x,y,mine,changed,reveal,lit):
  txt(p.name+" "+role,x-103,y+111,206,27,16,GOLD if active else IVORY)
  txt("%d   •   %d mis"%[p.stack,p.bet],x-103,y+137,206,25,16,MINT)
  var status=p.status if on else "Hors ligne"
- if g.has("equity") and not p.fold:
-  status=("≈ " if not g.board else "")+("%.1f %%"%g.equity[str(int(p.i))])
+ if g.has("win") and not p.fold:
+  status="%.1f / %.1f"%[g.win[str(int(p.i))],g.tie[str(int(p.i))]]
  if p.place>1: status="%de · Éliminé"%p.place
  if active:
   timer_fill=panel(x-100,y+187,200,4,IVORY,Color.TRANSPARENT,2)
@@ -1136,12 +1140,52 @@ func update_bet_controls():
 func bet_button(label,x,y,w,h,fn,primary=false,sz=20):
  return register_bet_control(btn(label,x,y,w,h,fn,primary,sz,false))
 
+func plan_action(key,cost):
+ var g=state.g
+ planned={} if planned.get("key")==key else {"key":key,"id":g.id,"hand":g.hand,"street":g.board.size(),"cost":cost}
+ redraw()
+
+func check_plan():
+ if not planned: return
+ var choice=planned
+ planned={}
+ if not state.has("g"): return
+ var g=state.g
+ var p=g.ps[state.me]
+ if g.id!=choice.id or g.hand!=choice.hand or g.phase!="play" or g.has("paused") or p.fold or not p.stack or g.board.size()!=choice.street: return
+ var due=min(p.stack,g.price-p.bet)
+ if choice.key in ["check","call"] and due!=choice.cost: return
+ if not g.legal:
+  planned=choice
+  return
+ var action=choice.key
+ if action=="auto": action="fold" if due else "check"
+ bet_move(action,0,g.id,g.seq)
+
+func prepare_controls(g,y):
+ var p=g.ps[state.me]
+ if g.phase!="play" or p.fold or not p.stack: return false
+ var due=min(p.stack,g.price-p.bet)
+ var keys=["fold","call" if due else "check","auto"]
+ var titles=["Se coucher","Suivre %d"%due if due else "Parole","Parole ou fold"]
+ txt("À "+g.ps[g.turn].name+" de jouer",25,y,303,85,21,GOLD)
+ for j in 3:
+  btn(titles[j],338+j*280,y,268,85,plan_action.bind(keys[j],due),planned.get("key")==keys[j],22)
+ return true
+
+func bank_control(g,x,y,h):
+ var bank=g.ps[state.me].get("bank",0)
+ if not bank: return false
+ bet_button("+ %d s"%ceili(bank/1000.0),x,y,180,h,bet_move.bind("bank",0,g.id,g.seq),false,20)
+ return true
+
 func controls(g,total,changed):
  panel(22,753,1155,129)
  if g.has("paused"):
   paused_controls(g)
   return
  if not g.legal:
+  if prepare_controls(g,548 if compact else 775): return
   var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
   if g.phase=="runout": s=equity_message(g)
   if g.result:
@@ -1151,7 +1195,8 @@ func controls(g,total,changed):
   txt(s,38,765,1120,95,21,GOLD,true)
   return
  var l=g.legal
- bet_button("Se coucher",39,778,180,79,bet_move.bind("fold",0,g.id,g.seq))
+ var bank=bank_control(g,39,818,48)
+ bet_button("Se coucher",39,765 if bank else 778,180,48 if bank else 79,bet_move.bind("fold",0,g.id,g.seq))
  bet_button("Suivre %d"%l.call if l.call else "Parole",231,778,205,79,bet_move.bind("call" if l.call else "check",0,g.id,g.seq),true)
  if not l.raise: return
  if changed: wager=l.min
@@ -1268,8 +1313,8 @@ func compact_seat(g,p,x,y,mine,reveal,lit):
  txt(p.name,tx,y+1,tw,27,21,GOLD if active else IVORY)
  txt("%d  ·  %d"%[p.stack,p.bet],tx,y+27,tw,26,20,MINT)
  var status=p.status if on else "Absent"
- if g.has("equity") and not p.fold:
-  status=("≈ " if not g.board else "")+("%.1f %%"%g.equity[str(int(p.i))])
+ if g.has("win") and not p.fold:
+  status="%.1f / %.1f"%[g.win[str(int(p.i))],g.tie[str(int(p.i))]]
  if p.place>1: status="%de"%p.place
  txt(role,tx,y+54,tw,23,18,GOLD)
  if active:
@@ -1295,6 +1340,7 @@ func compact_controls(g,total,changed):
   paused_controls(g)
   return
  if not g.legal:
+  if prepare_controls(g,548 if compact else 775): return
   var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
   if g.phase=="runout": s=equity_message(g)
   if g.ps[state.me].place>1: s="Spectateur   •   "+s
@@ -1302,7 +1348,8 @@ func compact_controls(g,total,changed):
    s="   /   ".join(g.result.map(func(r):return g.ps[r.i].name+" +%d"%r.amount))
   txt(s,14,542,1170,100,24,GOLD,true)
   return
- bet_button("Se coucher",13,545,182,98,bet_move.bind("fold",0,g.id,g.seq),false,25)
+ var bank=bank_control(g,13,596,54)
+ bet_button("Se coucher",13,536 if bank else 545,182,54 if bank else 98,bet_move.bind("fold",0,g.id,g.seq),false,25)
  bet_button("Suivre %d"%l.call if l.call else "Parole",202,545,223,98,bet_move.bind("call" if l.call else "check",0,g.id,g.seq),true,25)
  if not l.raise: return
  if changed: wager=l.min
@@ -1412,6 +1459,13 @@ func lobby_tools(x,y,w,h):
  else:
   txt(title+"\n"+caption,x,y,w,h,21,GOLD)
 
+func cycle_timer(bank):
+ var key="bankMs" if bank else "turnMs"
+ var choices=[0,15000,30000,60000] if bank else [15000,30000,45000,60000]
+ var data={"a":"settings","buy":state.buy,"first":state.first,"locked":state.locked}
+ data[key]=choices[(choices.find(int(state[key]))+1)%choices.size()]
+ send(data)
+
 func configure(buy,first,locked):
  send({"a":"settings","buy":buy,"first":first,"locked":locked})
 
@@ -1432,7 +1486,8 @@ func manage():
   btn(str(amount),x+21+j*161,y+140,152,70,configure.bind(amount,state.first,state.locked),amount==state.buy,23)
   btn(["10 / 20","20 / 40","50 / 100"][j],x+541+j*161,y+140,152,70,configure.bind(state.buy,first,state.locked),state.first==first,22)
  btn("Ouvrir les entrées" if state.locked else "Verrouiller les entrées",x+22,y+228,438,73,configure.bind(state.buy,state.first,not state.locked),state.locked,24)
- txt("Modifier les mises annule les accords.",x+470,y+226,550,74,21,DIM)
+ btn("Tour %d s"%(state.turnMs/1000),x+475,y+228,250,73,cycle_timer.bind(false),false,23)
+ btn("Réserve %d s"%(state.bankMs/1000),x+736,y+228,280,73,cycle_timer.bind(true),false,23)
  if selected_guest!="":
   var users=state.users.filter(func(u):return u.seat==selected_guest)
   if users:
@@ -1454,8 +1509,8 @@ func remove_guest():
  selected_guest=""
 
 func equity_message(g):
- if not g.board: return "Tapis   •   Équité estimée du pot principal"
- return "Tapis   •   Équité du pot principal   ·   égalités incluses"
+ if not g.has("win"): return "Tapis   •   Calcul des probabilités…"
+ return "Tapis   •   Pot principal   ·   Victoire % / Égalité %"
 
 func table_extras(g,total):
  var mid=600

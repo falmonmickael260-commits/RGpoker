@@ -1,5 +1,5 @@
 const {randomInt}=require('node:crypto')
-const {equity}=require('./equity')
+const {odds}=require('./equity')
 const ranks='23456789TJQKA', names=['Carte haute','Paire','Double paire','Brelan','Quinte','Couleur','Full','Carré','Quinte flush','Quinte flush royale']
 const levels=[10,20,30,50,75,100,150,200,300,400,500,750,1000,1500,2000,3000,5000,7500,10000,15000]
 const blind=i=>levels[i]??Math.min(500000,Math.round(15*1.5**(i-19))*1000)
@@ -29,9 +29,9 @@ function best(cs){
  }
  return b
 }
-function game(users,now=Date.now(),{buy=20000,first=0}={}){
- const ps=users.map((u,i)=>({i,name:u.name,skin:u.skin,stack:buy,played:0,won:0,big:0,high:0,comb:'—',place:0}))
- const g={ps,buy,first,levelMs:240000,history:[],start:now,hand:0,d:randomInt(ps.length),log:[],seq:0}
+function game(users,now=Date.now(),{buy=20000,first=0,turnMs=30000,bankMs=30000}={}){
+ const ps=users.map((u,i)=>({i,name:u.name,skin:u.skin,stack:buy,bank:bankMs,played:0,won:0,big:0,high:0,comb:'—',place:0}))
+ const g={ps,buy,first,turnMs,levelMs:240000,history:[],start:now,hand:0,d:randomInt(ps.length),log:[],seq:0}
  deal(g,now)
  return g
 }
@@ -47,7 +47,7 @@ function pay(p,n){
 const active=p=>!p.fold&&p.stack>0
 function deal(g,now){
  const {ps}=g
- delete g.equity
+ delete g.equity;delete g.win;delete g.tie;delete g.cases
  g.level=(g.first||0)+Math.floor((now-g.start)/(g.levelMs||420000))
  g.bb=2*blind(g.level)
  g.deck=deck();g.board=[];g.result=[];g.hand++;g.phase='play';g.seq++
@@ -79,11 +79,11 @@ function advance(g,i,now){
   const many=ps.filter(active).length>1
   if(!many)g.price=Math.max(...left.map(p=>p.bet))
   g.turn=next(g,i,p=>active(p)&&(p.bet<g.price||many&&p.last===null))
-  if(g.turn>=0){g.until=now+30000;return}
+  if(g.turn>=0){g.until=now+(g.turnMs||30000);return}
   if(g.board.length===5)return settle(g,now)
   if(!many){
    g.phase='runout';g.until=now+1900
-   g.equity=equity(left,g.board)
+   if(g.board.length)Object.assign(g,odds(left,g.board))
    return
   }
   g.deck.pop()
@@ -101,12 +101,24 @@ function legal(g){
 function act(g,i,seq,a,n,now=Date.now(),timeout=false){
  if(g.paused||g.phase!=='play'||g.turn!==i||g.seq!==seq||!timeout&&now>=g.until)return false
  const p=g.ps[i],l=legal(g)
+ if(a==='bank'){
+  if(!p.bank||g.extension)return false
+  g.extension=p.bank
+  g.until+=p.bank
+  p.bank=0
+  g.seq++
+  return true
+ }
  if(a==='fold'){p.fold=true;p.status='Fold'}
  else if(a===(l.call?'call':'check')){p.status=l.call?'Call':'Check';pay(p,l.call)}
  else if(a==='raise'&&l.raise&&Number.isSafeInteger(n)&&n>=l.min&&n<=l.max){
   p.status=g.price?'Raise':'Bet'
   pay(p,n-p.bet);g.step=Math.max(g.step,n-g.price);g.price=n
  }else return false
+ if(g.extension){
+  p.bank=Math.min(g.extension,Math.max(0,g.until-now))
+  delete g.extension
+ }
  p.last=g.price;g.seq++
  g.log.push(p.name+' · '+p.status+' '+p.bet)
  g.log=g.log.slice(-12)
@@ -130,7 +142,7 @@ function pots(ps){
 }
 function settle(g,now){
  const {ps,board}=g
- delete g.equity
+ delete g.equity;delete g.win;delete g.tie;delete g.cases
  g.turn=-1;g.phase='pause';g.until=now+7500
  const show=ps.filter(p=>!p.fold).length>1
  const hands=ps.map(p=>{

@@ -45,31 +45,38 @@ function strength(cs){
  }
  return high(single,5)
 }
-function equity(players,board){
+function odds(players,board){
  const holes=players.map(p=>p.cards.map(id)),base=board.map(id)
  const known=new Set([...base,...holes.flat()])
  const free=pack.filter(c=>!known.has(c))
  const wins=players.map(()=>0)
+ const solo=players.map(()=>0),ties=players.map(()=>0)
  let n=0
  function tally(cards){
   const scores=holes.map(h=>strength([...cards,...h]))
   const top=Math.max(...scores),split=scores.filter(v=>v===top).length
-  scores.forEach((v,i)=>{if(v===top)wins[i]+=1/split})
+  scores.forEach((v,i)=>{if(v===top){wins[i]+=1/split;(split===1?solo:ties)[i]++}})
   n++
  }
  if(base.length===4)for(const card of free)tally([...base,card])
  else if(base.length===3){
   for(let i=0;i<free.length;i++)for(let j=0;j<i;j++)tally([...base,free[i],free[j]])
  }else if(!base.length){
-  // Independent sample, never used to shuffle or award chips.
-  for(let k=0;k<2000;k++){
-   for(let j=0;j<5;j++){
-    const i=j+Math.floor(Math.random()*(free.length-j))
-    const temp=free[i];free[i]=free[j];free[j]=temp
+  const cards=[]
+  function visit(from){
+   if(cards.length===5)return tally(cards)
+   for(let j=from;j<=free.length-5+cards.length;j++){
+    cards.push(free[j]);visit(j+1);cards.pop()
    }
-   tally(free.slice(0,5))
   }
+  visit(0)
  }else throw Error('Invalid runout')
- return Object.fromEntries(players.map((p,i)=>[p.i,Math.round(wins[i]*1000/n)/10]))
+ const pct=values=>Object.fromEntries(players.map((p,i)=>[p.i,Math.round(values[i]*1000/n)/10]))
+ return {equity:pct(wins),win:pct(solo),tie:pct(ties),cases:n}
 }
-module.exports={strength,id,equity}
+const equity=(players,board)=>odds(players,board).equity
+module.exports={strength,id,equity,odds}
+const {isMainThread,parentPort}=require('node:worker_threads')
+if(!isMainThread&&require.main===module){
+ parentPort.on('message',players=>parentPort.postMessage(odds(players,[])))
+}

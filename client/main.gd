@@ -224,10 +224,11 @@ func pic(t,x,y,w,h):
  var p = put(TextureRect.new(),x,y,w,h)
  p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
  p.texture = t
- if t==TABLE and theme_id:
+ if t==TABLE and (theme_id or quality):
   var fabric=ShaderMaterial.new()
   fabric.shader=FELT
-  fabric.set_shader_parameter("dye",Color("305694") if theme_id==1 else Color("91304a"))
+  fabric.set_shader_parameter("dye",Color("305694") if theme_id==1 else (Color("91304a") if theme_id else Color("196b50")))
+  fabric.set_shader_parameter("motion",quality==2)
   p.material=fabric
  return p
 
@@ -246,9 +247,13 @@ func actor(k,x,y,w):
  return p
 
 func measure(keep_layout=false):
- var available=size
- var portrait=size.y>size.x
- if portrait: available=Vector2(size.y,size.x)
+ var bounds=Rect2(Vector2.ZERO,size)
+ if OS.has_feature("mobile") and not OS.has_feature("web"):
+  var safe=Rect2(DisplayServer.get_display_safe_area()).intersection(bounds)
+  if safe.has_area(): bounds=safe
+ var available=bounds.size
+ var portrait=available.y>available.x
+ if portrait: available=Vector2(available.y,available.x)
  var css=available
  if OS.has_feature("web"):
   var ratio=float(JavaScriptBridge.eval("window.devicePixelRatio || 1"))
@@ -258,7 +263,7 @@ func measure(keep_layout=false):
   var small=compact and view in ["home","table","lobby","join","owner","profile"]
   logical=Vector2(1200,660) if small else Vector2(1600,900)
  ui.rotation=PI/2 if portrait else 0
- ui.position=Vector2(size.x,0) if portrait else Vector2.ZERO
+ ui.position=bounds.position+(Vector2(bounds.size.x,0) if portrait else Vector2.ZERO)
  var fit=Vector2(available.x/logical.x,available.y/logical.y)
  # Limit distortion on ultrawide devices and square tablets.
  fit.x=minf(fit.x,fit.y*1.24)
@@ -1159,9 +1164,9 @@ func controls(g,total,changed):
  var label="Relancer à " if g.price else "Miser "
  var confirm=bet_button(label+str(int(wager)),916,777,242,80,confirm_raise.bind(g.id,g.seq),true)
  slider.value_changed.connect(func(v): wager=v;confirm.text=label+str(int(v)))
- for j in 4:
-  var v=[l.min,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
-  bet_button(["Min","½ pot","Pot","Tapis"][j],461+j*110,766,101,46,slider.set_value.bind(clamp(v,l.min,l.max)),false,18)
+ for j in 6:
+  var v=[l.min,2*g.bb,3*g.bb,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
+  bet_button(["Min","2 BB","3 BB","½ pot","Pot","Tapis"][j],452+j*77,766,72,46,slider.set_value.bind(clamp(v,l.min,l.max)),false,18)
 
 func confirm_raise(game_id,seq):
  bet_move("raise",int(wager),game_id,seq)
@@ -1321,9 +1326,9 @@ func compact_controls(g,total,changed):
  var label="Relancer à" if g.price else "Miser"
  var confirm=bet_button(label+"\n"+str(int(wager)),946,545,239,98,confirm_raise.bind(g.id,g.seq),true,26)
  slider.value_changed.connect(func(v): wager=v;confirm.text=label+"\n"+str(int(v)))
- for j in 4:
-  var v=[l.min,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
-  bet_button(["Min","½ pot","Pot","Tapis"][j],436+j*126,535,119,65,slider.set_value.bind(clamp(v,l.min,l.max)),false,24)
+ for j in 6:
+  var v=[l.min,2*g.bb,3*g.bb,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max][j]
+  bet_button(["Min","2 BB","3 BB","½ pot","Pot","Tapis"][j],432+j*85,535,81,65,slider.set_value.bind(clamp(v,l.min,l.max)),false,20)
 
 func compact_chat():
  panel(287,68,626,456,INK,GOLD)

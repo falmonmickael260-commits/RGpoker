@@ -15,3 +15,6 @@ server/engine.js, server/server.js, client/main.gd, README et tests associés. N
 
 ## 3 — Réseau
 server/server.js, server/network.test.js et client/main.gd. Identifiant tournoi + séquence vérifié, confirmation privée persistée, compatibilité anciens clients. Protection des codes de salons inactifs, refus structurés, contrôle de saturation, /ready distinct de /health. 24 tests Node réussis. Écritures synchrones encore présentes.
+
+## 4 — Interface, première passe
+client/main.gd et client/felt.gdshader. Éclairage du feutre, zone sûre mobile native, six raccourcis dans les deux dispositions. tests/betting.gd exécuté avec Godot 4.4.1 en 1600×900 et 844×390, double clic, resynchronisation et reconnexion réussis. Ressources signalées à la sortie du processus. Rendu, FPS, appareils et animations supplémentaires non validés.

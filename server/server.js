@@ -1,6 +1,7 @@
 const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
 const {WebSocketServer}=require('ws')
-const {game,act,legal,tick,pots,blind,best,pause,clearLegacyBreak}=require('./engine')
+const {start,step,locate,ranking,toggle,play}=require('./tournament')
+const {legal,pots,blind,best,clearLegacyBreak}=require('./engine')
 const dir=process.env.DATA_DIR||'./data'
 fs.mkdirSync(dir,{recursive:true})
 if(process.getuid?.()===0&&dir==="/data"){fs.chownSync(dir,1000,1000);process.setgroups([]);process.setgid(1000);process.setuid(1000)}
@@ -27,18 +28,35 @@ const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
 const online=u=>peers.get(u.key)?.readyState===1
 const actionId=g=>g.id+":"+g.seq
 function snapshot(r,i){
- const g=r.g, now=Date.now()
- const s={now,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const uid=i,[g,seat]=locate(r.g,i),now=Date.now()
+ const s={now,cap:r.cap||10,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ if(r.g?.tables){
+  const t=r.g
+  s.ranks=ranking(t)
+  s.uid=uid
+  s.control={id:t.id,seq:t.seq}
+  if(!g){
+   s.g={id:t.id,seq:t.seq,phase:'ranking',ended:t.phase==='end',paused:t.paused,levelNow:-1}
+   return s
+  }
+  s.table=t.tables.indexOf(g)+1
+  const ids=g.ps.map(p=>p.uid)
+  s.users=ids.map(k=>s.users[k])
+  s.chat=r.chat.map(m=>m.i<0?m:{i:-1,text:r.users[m.i].name+' · '+m.text})
+  s.me=i=seat
+  s.host=owned(r)?ids.indexOf(0):-1
+ }
  if(!g)return s
  const {deck,ps,...state}=g
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
  const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/(g.levelMs||420000))
  const mine=ps[i]
- s.ack=r.users[i].ack
+ s.ack=r.users[uid].ack
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
  s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
   next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*(g.levelMs||420000),
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?{...legal(g),actionId:actionId(g)}:null}
+ if(r.g.tables&&g.phase==='end')s.g.phase='pause'
  return s
 }
 // Exact preflop enumeration never holds up a hand. Drop obsolete jobs.
@@ -61,16 +79,28 @@ function requestOdds(r,g){
  })
  worker.postMessage(g.ps.filter(p=>!p.fold).map(({i,cards})=>({i,cards})))
 }
-function sync(r){
+const queued=new WeakSet()
+function sync(r,table){
  r.saved=Date.now()
  const f=dir+'/'+r.code+'.json'
  fs.writeFileSync(f+'.tmp',JSON.stringify(r),{mode:0o600,flush:true})
  fs.renameSync(f+'.tmp',f)
- requestOdds(r,r.g)
- broadcast(r)
+ for(const g of r.g?.tables||[r.g])requestOdds(r,g)
+ if(!r.g&&r.users.length>10){
+  if(!queued.has(r)){
+   queued.add(r)
+   setTimeout(()=>{
+    queued.delete(r)
+    if(rooms.get(r.code)===r&&!r.g)broadcast(r)
+   },75)
+  }
+  return
+ }
+ broadcast(r,table)
 }
-function broadcast(r){
+function broadcast(r,table){
  r.users.forEach((u,i)=>{
+  if(table&&!table.ps.some(p=>p.uid===i))return
   const w=peers.get(u.key)
   if(w?.readyState===1){
    if(w.bufferedAmount>524288)return w.terminate()
@@ -148,7 +178,7 @@ wss.on('connection',(w,req)=>{
      if(rooms.size>=500)return error('Serveur complet')
      room={buy:20000,code:code(),users:[],host:0,chat:[]};rooms.set(room.code,room)
     }
-    if(!room||room.g||room.users.length>=10||a==='join'&&(room.locked||!owned(room)||!online(room.users[0])))return error('Salon fermé ou introuvable')
+    if(!room||room.g||room.users.length>=100||a==='join'&&(room.locked||!owned(room)||!online(room.users[0])))return error('Salon fermé ou introuvable')
     if(room.users.some(x=>x.name===m.name.trim()))return error('Pseudo déjà pris')
     token=crypto.randomBytes(32).toString('hex')
     u={seat:crypto.randomUUID(),name:m.name.trim(),skin:m.skin,key:hash(token),ready:false}
@@ -168,19 +198,21 @@ wss.on('connection',(w,req)=>{
    const pong={pong:Date.now()}
    if(Number.isSafeInteger(m.echo))pong.echo=m.echo
    w.send(JSON.stringify(pong))
-   if(r.g&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/(r.g.levelMs||420000)))w.send(JSON.stringify(snapshot(r,i)))
+   if(r.g&&!r.g.tables&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/(r.g.levelMs||420000)))w.send(JSON.stringify(snapshot(r,i)))
    return
   }
   if(a==='chat'&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,8))note(r,m.text.replace(/[\x00-\x1f]/g,' ').slice(0,160),i)
-  else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&pause(r.g,Date.now())){
+  else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&toggle(r.g,Date.now())){
    note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
   }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
    if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
+   const cap=m.cap??r.cap??10
+   if(![4,6,8,10].includes(cap))return error("Capacité invalide")
    const turnMs=m.turnMs??r.turnMs??30000,bankMs=m.bankMs??r.bankMs??30000
    if(![15000,30000,45000,60000].includes(turnMs)||![0,15000,30000,60000].includes(bankMs))return error('Durées invalides')
-   if(turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+   if(cap!==(r.cap??10)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
     r.users.forEach(x=>x.ready=false)
-    r.turnMs=turnMs;r.bankMs=bankMs;r.buy=m.buy;r.first=m.first
+    r.cap=cap;r.turnMs=turnMs;r.bankMs=bankMs;r.buy=m.buy;r.first=m.first
     note(r,'Nouveaux réglages • confirmez à nouveau')
    }
    r.locked=m.locked
@@ -194,7 +226,7 @@ wss.on('connection',(w,req)=>{
    r.locked=true;r.chat=[];note(r,guest.name+' retiré • entrées verrouillées')
   }else if(a==='ready'&&!r.g)u.ready=!u.ready
   else if(a==='start'&&!r.g&&owned(r)&&i===0&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
-   r.g=game(r.users,Date.now(),{buy:r.buy,first:r.first,turnMs:r.turnMs,bankMs:r.bankMs});r.g.id=crypto.randomUUID();note(r,'Tournoi lancé')
+   r.g=start(r.users,Date.now(),{cap:r.cap,buy:r.buy||10000,first:r.first,turnMs:r.turnMs,bankMs:r.bankMs});note(r,'Tournoi lancé')
   }else if(a==='again'&&owned(r)&&i===0&&r.g?.phase==='end'){
    delete r.g;r.users=r.users.filter(x=>!x.left);r.chat=[];r.users.forEach(x=>x.ready=false);note(r,'Nouveau tournoi')
   }else if(a==='leave'&&(!r.g||r.g.phase==='end')){
@@ -214,18 +246,24 @@ wss.on('connection',(w,req)=>{
     r.chat=[];sync(r)
    }
    return w.close()
-  }else if(!r.g||r.g.id!==m.id||(m.actionId!==undefined&&m.actionId!==actionId(r.g))||!act(r.g,i,m.seq,a,m.n)){
+  }else if(!r.g||!play(r.g,i,m)){
    // A delayed or invalid bet must not leave the client on a stale turn.
    // State and deadline are authoritative; never execute the same sequence twice.
-   if(r.g&&tick(r.g,Date.now()))sync(r)
+   if(r.g&&step(r.g,Date.now()))sync(r)
    w.send(JSON.stringify({...snapshot(r,i),stateReply:true}))
    return error('Action refusée • table resynchronisée')
-  }else u.ack=m.id+':'+m.seq
+  }else{
+   u.ack=m.id+':'+m.seq
+   if(r.g.tables){
+    const [table]=locate(r.g,i)
+    if(table.phase==='play')return sync(r,table)
+   }
+  }
   sync(r)
  })
  w.on('close',()=>{
   if(!u||peers.get(u.key)!==w)return
-  if(u===r.users[0]&&r.g?.paused&&!r.g.breakUntil){pause(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
+  if(u===r.users[0]&&r.g?.paused&&!r.g.breakUntil){toggle(r.g,Date.now());note(r,'Reprise après déconnexion de l’hôte')}
   peers.delete(u.key);u.ready=false;u.off=Date.now();note(r,u.name+' hors ligne');sync(r)
  })
 })
@@ -236,7 +274,7 @@ setInterval(()=>{
    if(now-r.saved>86400000){rooms.delete(r.code);archive(r)}
    continue
   }
-  if(r.g&&tick(r.g,now))sync(r)
+  if(r.g&&step(r.g,now))sync(r)
   else if(!r.g&&r.users.some((x,i)=>i>0&&!online(x)&&now-(x.off||r.saved)>LOBBY_RECONNECT_MS)){
    r.users=r.users.filter((x,i)=>i===0||online(x)||now-(x.off||r.saved)<=LOBBY_RECONNECT_MS)
    r.chat=[];sync(r)

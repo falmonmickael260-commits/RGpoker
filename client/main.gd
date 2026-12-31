@@ -61,6 +61,7 @@ var notice
 var music = AudioStreamPlayer.new()
 var current_seq = -1
 var wager = 0
+var page_index=0
 var planned = {}
 var pending_bet = {}
 var bet_sync_at = 0
@@ -111,7 +112,7 @@ func _ready():
  if OS.has_feature("web"):
   # Keep the resume credentials in the current browser tab. IndexedDB
   # writes may not reach disk before a mobile browser reloads or suspends.
-  var stored_session=JavaScriptBridge.eval("try { sessionStorage.getItem('rgpoker-session') || '' } catch (_) { '' }")
+  var stored_session=JavaScriptBridge.eval("try { sessionStorage.getItem('rgpoker-session') || localStorage.getItem('rgpoker-session') || '' } catch (_) { '' }")
   if stored_session is String and not stored_session.is_empty():
    var saved_session=JSON.parse_string(stored_session)
    if saved_session is Dictionary:
@@ -651,7 +652,7 @@ func save_session():
   # Store an explicit empty record on leave, so a stale IndexedDB copy
   # cannot resurrect an intentionally closed session.
   var value=JSON.stringify(JSON.stringify({"token":session_token,"code":session_code}))
-  JavaScriptBridge.eval("try { sessionStorage.setItem('rgpoker-session', "+value+") } catch (_) {}")
+  JavaScriptBridge.eval("try { sessionStorage.setItem('rgpoker-session', "+value+"); localStorage.setItem('rgpoker-session', "+value+") } catch (_) {}")
  save()
 
 func home():
@@ -743,7 +744,7 @@ func _process(_delta):
    # Only compare visible fields. Clock and acknowledgement packets alone
    # cannot change a seat, pot or turn and must not recreate the controls.
    if was_authenticating: planned={}
-   if was_authenticating or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
+   if was_authenticating or state.get("cap")!=msg.get("cap") or state.get("ranks")!=msg.get("ranks") or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
     render_needed=true
    state=msg
    sync_time=now
@@ -844,13 +845,14 @@ func lobby():
  txt(code,100,175,250,54,39,GOLD,true)
  btn("Copier",370,158,150,58,copy_code)
  lobby_tools(555,151,572,73)
- var ready=state.users.size()>=2
- for i in state.users.size():
-  var u=state.users[i]
+ var ready=state.users.size()>=2 and state.users.all(func(person):return person.ready and person.on)
+ var first=page_start(state.users.size(),466,675)
+ for i in mini(10,state.users.size()-first):
+  var u=state.users[first+i]
   var x=180+i%5*216
   var y=255+int(i/5)*218
   actor(u.skin,x,y,114)
-  txt(("♦ " if i==state.host else "")+u.name,x-102,y+143,204,32,20)
+  txt(("♦ " if first+i==state.host else "")+u.name,x-102,y+143,204,32,20)
   txt(("Prêt" if u.ready else "En attente") if u.on else "Hors ligne",x-96,y+174,192,32,17,MINT if u.ready else DIM)
   ready=ready and u.ready and u.on
  btn("Annuler mon accord" if state.users[state.me].ready else "Je suis prêt",145,733,415,71,send.bind({"a":"ready"}),true,23)
@@ -969,8 +971,43 @@ func chip(x,y,amount=10):
  p.tint=Color("2067a3") if amount>=1000 else (Color("338168") if amount>=100 else Color("b82e40"))
  return p
 
+func page_shift(delta):
+ page_index+=delta
+ redraw()
+
+func page_start(count,x,y,per=10):
+ page_index=clampi(page_index,0,int((count-1)/per))
+ if count>per:
+  btn("‹",x,y,70,53,page_shift.bind(-1),false,31)
+  txt("%d / %d"%[page_index+1,ceili(float(count)/per)],x+70,y,102,53,20,GOLD)
+  btn("›",x+172,y,70,53,page_shift.bind(1),false,31)
+ return page_index*per
+
+func standings(x,y):
+ var rows=state.ranks
+ var first=page_start(rows.size(),x+650,y,9)
+ var live=rows.filter(func(p):return p.table>0)
+ var rank=rows.find_custom(func(p):return p.uid==state.uid)+1
+ txt("Rang %d   ·   %d en jeu   ·   %d éliminés"%[rank,live.size(),rows.size()-live.size()],x,y,628,52,21,GOLD)
+ for j in mini(9,rows.size()-first):
+  var row=rows[first+j]
+  var seat="Table %d"%row.table if row.table else "Éliminé"
+  txt("%d.   %s      ·      %s      ·      %d"%[first+j+1,row.name,seat,row.stack],x,y+53+j*34,895,34,21,MINT if row.uid==state.uid else IVORY)
+
 func table_view():
  var g=state.g
+ if g.phase=="ranking":
+  view="table"
+  reset()
+  var x=logical.x/2-460
+  panel(x,38,920,579,INK,GOLD)
+  txt("Vainqueur   ·   "+state.ranks[0].name if g.ended else "Classement général",x,50,920,62,30,GOLD,true)
+  standings(x+12,119)
+  if state.me==state.host:
+   if g.ended: btn("Rejouer",x+32,530,394,66,send.bind({"a":"again"}),true)
+   else: btn("Reprise" if g.has("paused") else "Pause",x+32,530,394,66,request_pause,true)
+  if g.ended: btn("Quitter",x+490,530,394,66,home)
+  return
  if g.phase=="end" and g.id==old_id and old_result and Time.get_ticks_msec()>=final_at:
   final_view()
   return
@@ -1149,9 +1186,10 @@ func check_plan():
  if not planned: return
  var choice=planned
  planned={}
- if not state.has("g"): return
+ if not state.has("g") or state.g.phase!="play": return
  var g=state.g
  var p=g.ps[state.me]
+ if g.phase!="play": return
  if g.id!=choice.id or g.hand!=choice.hand or g.phase!="play" or g.has("paused") or p.fold or not p.stack or g.board.size()!=choice.street: return
  var due=min(p.stack,g.price-p.bet)
  if choice.key in ["check","call"] and due!=choice.cost: return
@@ -1405,13 +1443,14 @@ func compact_lobby():
  lobby_tools(465,19,325,77)
  btn("Chat",804,19,172,77,toggle_drawer.bind("chat"),drawer=="chat",26)
  btn("Quitter",992,19,172,77,home,false,26)
- var ready=state.users.size()>=2
- for j in state.users.size():
-  var u=state.users[j]
+ var ready=state.users.size()>=2 and state.users.all(func(person):return person.ready and person.on)
+ var first=page_start(state.users.size(),478,474)
+ for j in mini(10,state.users.size()-first):
+  var u=state.users[first+j]
   var x=136+232*(j%5)
-  var y=103+int(j/5)*211
+  var y=98+int(j/5)*(182 if state.users.size()>10 else 211)
   actor(u.skin,x,y,113)
-  txt(("♦ " if j==state.host else "")+u.name,x-112,y+138,224,34,24)
+  txt(("♦ " if first+j==state.host else "")+u.name,x-112,y+138,224,34,24)
   txt(("Prêt" if u.ready else "En attente") if u.on else "Hors ligne",x-114,y+170,228,34,22,MINT if u.ready else DIM)
   ready=ready and u.ready and u.on
  btn("Annuler mon accord" if state.users[state.me].ready else "Je suis prêt",38,540,540,92,send.bind({"a":"ready"}),true,29)
@@ -1453,11 +1492,15 @@ func cycle_ambient(url):
 func lobby_tools(x,y,w,h):
  var small=[10,20,30,50][int(state.get("first",0))]
  var caption="%d jetons   ·   %d/%d"%[state.get("buy",20000),small,2*small]
- var title="Entrées fermées" if state.get("locked",false) else "%d / 10 joueurs"%state.users.size()
+ var title="Entrées fermées" if state.get("locked",false) else "%d / 100 joueurs"%state.users.size()
  if state.me==state.host:
-  btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + "%d / 10"%state.users.size()+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
+  btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + "%d / 100"%state.users.size()+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
  else:
   txt(title+"\n"+caption,x,y,w,h,21,GOLD)
+
+func cycle_cap():
+ var cap=4 if state.cap>=10 else state.cap+2
+ send({"a":"settings","cap":cap,"buy":state.buy,"first":state.first,"locked":state.locked})
 
 func cycle_timer(bank):
  var key="bankMs" if bank else "turnMs"
@@ -1476,7 +1519,8 @@ func manage():
  var shield=panel(0,0,logical.x,logical.y,Color("000910c8"))
  shield.mouse_filter=Control.MOUSE_FILTER_STOP
  panel(x,y,1046,580,INK,GOLD)
- txt("Réglages du tournoi",x+22,y+12,670,77,34,GOLD,true)
+ txt("Réglages",x+22,y+12,290,77,34,GOLD,true)
+ btn("%d places par table"%state.cap,x+328,y+13,476,72,cycle_cap,false,23)
  btn("Fermer",x+823,y+13,200,72,toggle_drawer.bind("manage"),true,24)
  txt("Capital de départ",x+20,y+94,465,40,22,DIM)
  txt("Blindes initiales",x+533,y+94,476,40,22,DIM)
@@ -1495,9 +1539,10 @@ func manage():
    btn("Annuler",x+125,y+427,350,85,select_guest.bind(""),false,24)
    btn("Retirer",x+565,y+427,350,85,remove_guest,true,24)
    return
- txt("Sélectionne un invité pour le retirer avant le départ",x+20,y+306,1006,47,21,GOLD)
- for j in state.users.size()-1:
-  var guest=state.users[j+1]
+ txt("Retirer un invité avant le départ",x+20,y+306,658,47,21,GOLD)
+ var offset=page_start(maxi(1,state.users.size()-1),x+755,y+302,9)
+ for j in mini(9,state.users.size()-1-offset):
+  var guest=state.users[offset+j+1]
   btn(guest.name,x+22+j%3*336,y+355+int(j/3)*72,328,66,select_guest.bind(guest.seat),false,23)
 
 func select_guest(id):
@@ -1537,7 +1582,9 @@ func table_extras(g,total):
 
 func request_pause():
  drawer=""
- move("pause")
+ if state.has("control"):
+  send({"a":"pause","id":state.control.id,"seq":state.control.seq})
+ else: move("pause")
 
 func tournament_panel(g):
  var x=144 if compact else 139
@@ -1549,7 +1596,9 @@ func tournament_panel(g):
  if state.me==state.host and g.phase!="end":
   btn("Reprise" if g.has("paused") else "Pause",x+590,y+11,173,59,request_pause,g.has("paused"),22)
  btn("×",x+816,y+11,85,59,toggle_tab.bind(""),false,32)
- if drawer=="stats":
+ if drawer=="stats" and state.has("ranks"):
+  standings(x+10,y+77)
+ elif drawer=="stats":
   var order=g.ps.duplicate()
   order.sort_custom(func(a,b):
    if a.place or b.place: return (a.place if a.place else 0)<(b.place if b.place else 0)

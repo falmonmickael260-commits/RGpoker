@@ -21,3 +21,8 @@ client/main.gd et client/felt.gdshader. Éclairage du feutre, zone sûre mobile 
 
 ## 5 — Décisions et probabilités
 client/main.gd, server/engine.js, equity.js, server.js et engine.test.js. Durées configurables, réserve individuelle avec reliquat, pré-actions locales invalidées au changement de rue ou de prix pour un suivi précis. Énumération des tableaux publics, victoire et égalité séparées. 26 tests Node réussis. Deux calculs préflop simultanés maximum, valeur omise si indisponible avant le flop. Aucun calcul des chances par pot secondaire. Pré-actions à vérifier sur appareil.
+
+## 6 — Multitable classique
+server/tournament.js, server/server.js, server/engine.js, Dockerfile, client/main.gd. Tables de 4, 6, 8 ou 10 places, affectation aléatoire, identités stables, transferts synchronisés en fin de main, fusion, classement paginé, pause globale de l’hôte. Le dernier jeton de session Web persiste aussi dans le stockage local du navigateur pour la fermeture complète. Attention aux appareils partagés.
+
+30 tests Node réussis, dont quatre tournois simulés à 10, 25, 50, 100 joueurs. server/load.js mesure séparément les WebSockets locaux sur sessions préparées et un tour de mises suivi de déconnexions. Avant regroupement des notifications, 100 clients ont reçu 170 732 827 octets, puis 8 587 335 octets après optimisation. Durées locales du lancement à la première action par table confirmée de 51, 77, 105 et 190 ms. Ni test d’endurance ni capacité Railway garantie. Les tables attendent la plus lente entre deux mains. Les variantes, inscriptions tardives et recaves restent à faire.

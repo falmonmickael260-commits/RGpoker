@@ -171,7 +171,7 @@ function settle(g,now){
  let count=ps.filter(p=>p.initial).length
  for(const p of gone){p.place=count--;p.seconds=Math.floor((now-g.start)/1000)}
  for(const p of ps){p.total=p.bet=0}
- if(ps.reduce((s,p)=>s+p.stack,0)!==ps.length*(g.buy||10000))throw Error('Conservation')
+ if(ps.reduce((s,p)=>s+p.stack,0)!==(g.pool??ps.length*(g.buy||10000)))throw Error('Conservation')
  if(count===1){
   g.phase='end'
   const p=ps.find(p=>p.stack);p.place=1;p.seconds=Math.floor((now-g.start)/1000)

@@ -1,0 +1,11 @@
+# RGpoker • suivi de la refonte
+
+## 1 — État initial 926416b
+Sauvegarde Git complète vérifiée par git bundle verify dans /workspace/original.bundle. Aucun accès aux données Railway. Analyse statique des sources principales et des scénarios existants, sans certification exhaustive des exports binaires, des appareils ni de la production. npm test initial, 23 succès sur 23 avec ws installé depuis le paquet local.
+
+- server/engine.js possède déjà mélange crypto, tours séquencés, contrôle de relance, pots par contribution, classement et pause manuelle. Capital initial 10 000, niveaux de sept minutes. Vérifier les égalités, délais et transitions avec les nouveaux paramètres.
+- server/server.js associe session hachée et siège, masque paquet et mains, remplace la connexion précédente et écrit un JSON atomique par salon. Une déconnexion totale suspend les délais et expose le fichier à une suppression après 24 h. Les écritures synchrones et les diffusions complètes sont à mesurer.
+- server/equity.js échantillonne le préflop et répartit les égalités. Une énumération exhaustive synchrone bloquerait les autres tables.
+- client/main.gd pilote l’interface, la reconnexion, les skins, le profil local, les effets et la resynchronisation. Deux jeux de contrôles, quatre raccourcis. client/chips.gd et felt.gdshader complètent la table. Tester le tactile et les changements de format sur matériel.
+- Un seul tableau de sièges par salon, limité à dix. Les indices servent aussi à la confidentialité, au chat et aux résultats. Séparer identité et siège avant tout transfert. Historique limité à douze résumés. Absence de registre global de profils.
+- Dockerfile sert server/web précompilé. Toute livraison client exige un nouvel export compatible. /health et le volume /data existent déjà. Tests Node, scripts Godot et navigateur disponibles. Aucun déploiement.

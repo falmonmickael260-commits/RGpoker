@@ -29,9 +29,12 @@ function best(cs){
  }
  return b
 }
-function game(users,now=Date.now(),{buy=20000,first=0,turnMs=30000,bankMs=30000}={}){
- const ps=users.map((u,i)=>({i,name:u.name,skin:u.skin,stack:buy,bank:bankMs,played:0,won:0,big:0,high:0,comb:'—',place:0}))
- const g={ps,buy,first,turnMs,levelMs:240000,history:[],start:now,hand:0,d:randomInt(ps.length),log:[],seq:0}
+function player(u,i,buy,bank){
+ return {i,name:u.name,skin:u.skin,stack:buy,bank,played:0,won:0,big:0,high:0,comb:'—',place:0}
+}
+function game(users,now=Date.now(),{buy=20000,first=0,turnMs=30000,bankMs=30000,levelMs=240000,mode='Classique'}={}){
+ const ps=users.map((u,i)=>player(u,i,buy,bankMs))
+ const g={ps,buy,first,turnMs,levelMs,mode,history:[],start:now,hand:0,d:randomInt(ps.length),log:[],seq:0}
  deal(g,now)
  return g
 }
@@ -50,6 +53,7 @@ function deal(g,now){
  delete g.equity;delete g.win;delete g.tie;delete g.cases
  g.level=(g.first||0)+Math.floor((now-g.start)/(g.levelMs||420000))
  g.bb=2*blind(g.level)
+ delete g.rabbit;delete g.shown
  g.actions=[];g.raises=0
  g.deck=deck();g.board=[];g.result=[];g.hand++;g.phase='play';g.seq++
  for(const p of ps){
@@ -161,10 +165,11 @@ function settle(g,now){
  const hands=ps.map(p=>{
   if(p.fold||!show)return null
   const h=best([...board,...p.cards])
+  if(h.name==='Quinte flush royale')p.royal=(p.royal||0)+1
   if(h.score>p.high){p.high=h.score;p.comb=h.name}
   return h
  })
- const winners=new Set(),awards=[]
+ const winners=new Set(),awards=[],knockouts=new Map()
  const allIn=ps.filter(p=>!p.fold&&!p.stack)
  g.result=[]
  for(const {size,ids,refund} of pots(ps)){
@@ -174,6 +179,7 @@ function settle(g,now){
   const top=Math.max(...ids.map(i=>hands[i]?.score||0))
   const order=i=>(i-g.d-1+ps.length)%ps.length
   const win=ids.filter(i=>(hands[i]?.score||0)===top).sort((a,b)=>order(a)-order(b))
+  for(const id of ids)knockouts.set(id,win)
   win.forEach((i,j)=>{
    const amount=Math.floor(size/win.length)+Number(j<size%win.length)
    const p=ps[i];p.stack+=amount;p.big=Math.max(p.big,size);winners.add(i)
@@ -185,8 +191,19 @@ function settle(g,now){
  for(const p of allIn)if(winners.has(p.i))p.allInWins=(p.allInWins||0)+1
  g.history=[{hand:g.hand,names:ps.map(p=>p.name),actions:g.actions||[],awards,
   revealed:ps.map(p=>show&&!p.fold?p.cards:[]),board:[...board],results:g.result.map(({i,amount,name})=>({i,amount,name}))},...(g.history||[])].slice(0,12)
- for(const i of winners)ps[i].won++
+ for(const i of winners){
+  const p=ps[i];p.won++
+  if(!show&&board.length===5&&g.actions?.some(a=>a.i===i&&a.street===5&&a.a==='raise')&&best([...board,...p.cards]).name==='Carte haute')p.bluffs=(p.bluffs||0)+1
+ }
  const gone=ps.filter(p=>p.initial&&!p.stack).sort((a,b)=>a.initial-b.initial)
+ for(const loser of gone){
+  const winners=knockouts.get(loser.i)||[]
+  winners.forEach((id,j)=>{
+   const p=ps[id]
+   p.kos=(p.kos||0)+1
+   if(g.mode==='Bounty')p.points=(p.points||0)+Math.floor(100/winners.length)+Number(j<100%winners.length)
+  })
+ }
  let count=ps.filter(p=>p.initial).length
  for(const p of gone){p.place=count--;p.seconds=Math.floor((now-g.start)/1000)}
  for(const p of ps){p.total=p.bet=0}
@@ -239,4 +256,4 @@ function tick(g,now){
  if(g.phase==='play')return act(g,g.turn,g.seq,legal(g).call?'fold':'check',0,now,true)
  return false
 }
-module.exports={clearLegacyBreak,pause,game,act,legal,tick,pots,deck,five,best,blind,settle,deal}
+module.exports={player,clearLegacyBreak,pause,game,act,legal,tick,pots,deck,five,best,blind,settle,deal}

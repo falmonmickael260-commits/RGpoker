@@ -1,11 +1,14 @@
 const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
 const {observe,stream}=require('./public')
 const {WebSocketServer}=require('ws')
-const {start,step,locate,ranking,toggle,play}=require('./tournament')
+const {options,capacity,validate}=require("./options")
+const {extras,lateOpen,start,step,locate,ranking,toggle,play}=require('./tournament')
 const {legal,pots,blind,best,clearLegacyBreak}=require('./engine')
 const dir=process.env.DATA_DIR||'./data'
 fs.mkdirSync(dir,{recursive:true})
 if(process.getuid?.()===0&&dir==="/data"){fs.chownSync(dir,1000,1000);process.setgroups([]);process.setgid(1000);process.setuid(1000)}
+const {capture,createProfiles}=require('./profiles')
+const profiles=createProfiles(dir)
 const ownerKey=process.env.OWNER_KEY||''
 const enabled=/^\d{8}$/.test(ownerKey)
 const signature=r=>crypto.createHmac('sha256',ownerKey).update(r.code+':'+r.users[0].key).digest('hex')
@@ -42,7 +45,7 @@ function verifySavedGame(r){
   sum+=pool
  }
  if(t.tables){
-  for(const p of t.out){
+  for(const p of t.out.concat(t.waiting||[])){
    if(!r.users[p.uid]||ids.has(p.uid))throw Error('Classement incohérent')
    ids.add(p.uid)
   }
@@ -61,6 +64,7 @@ for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.
  if(!owned(r)&&!r.g){unavailable.add(r.code);continue}
  if(r.g?.paused&&!r.g.breakUntil)toggle(r.g,Date.now())
  for(const u of r.users){u.ready=false;u.off=Date.now();u.seat??=crypto.randomUUID()}
+ profiles.finish(r)
  rooms.set(r.code,r)
 }
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
@@ -68,7 +72,7 @@ const online=u=>peers.get(u.key)?.readyState===1
 const actionId=g=>g.id+":"+g.seq
 function snapshot(r,i){
  const uid=i,[g,seat]=locate(r.g,i),now=Date.now()
- const s={now,delay:r.delay??-1,cap:r.cap||10,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const s={now,profile:profiles.view(r.users[i]),rules:options(r),capacity:capacity(r),delay:r.delay??-1,cap:r.cap||10,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
  if(i===0&&owned(r)&&r.g){
   s.monitor=(r.g.tables||[r.g]).map((g,j)=>({
    table:j+1,phase:g.phase,until:g.until,actor:g.ps[g.turn]?.name||'—',
@@ -82,7 +86,7 @@ function snapshot(r,i){
   s.uid=uid
   s.control={id:t.id,seq:t.seq}
   if(!g){
-   s.g={id:t.id,seq:t.seq,phase:'ranking',ended:t.phase==='end',paused:t.paused,levelNow:-1}
+   s.g={id:t.id,seq:t.seq,phase:'ranking',waiting:!!t.waiting?.some(p=>p.uid===uid),ended:t.phase==='end',paused:t.paused,levelNow:-1}
    return s
   }
   s.table=t.tables.indexOf(g)+1
@@ -99,7 +103,7 @@ function snapshot(r,i){
  const mine=ps[i]
  s.ack=r.users[uid].ack
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
- s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
+ s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||g.shown===p.i+1||reveal&&!p.fold?p.cards:[]})),
   next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*(g.levelMs||420000),
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?{...legal(g),actionId:actionId(g)}:null}
  if(r.g.tables&&g.phase==='end')s.g.phase='pause'
@@ -135,6 +139,7 @@ function storeHand(r,g){
  const file=folder+'/'+g.hand+'.json'
  fs.writeFileSync(file+'.tmp',JSON.stringify(hand),{mode:0o600})
  fs.renameSync(file+'.tmp',file)
+ capture(r,g)
  g.archived=g.hand
 }
 function sync(r,table){
@@ -143,6 +148,7 @@ function sync(r,table){
  const f=dir+'/'+r.code+'.json'
  fs.writeFileSync(f+'.tmp',JSON.stringify(r),{mode:0o600,flush:true})
  fs.renameSync(f+'.tmp',f)
+ profiles.finish(r)
  for(const g of r.g?.tables||[r.g])requestOdds(r,g)
  if(!r.g&&r.users.length>10){
   if(!queued.has(r)){
@@ -201,6 +207,12 @@ function limit(key,max,period=10000){
  if(!x||x.end<now){x={n:0,end:now+period};rates.set(key,x)}
  return ++x.n>max
 }
+function launch(r){
+ for(const u of r.users){delete u.stats;delete u.finalist}
+ r.g=start(r.users,Date.now(),{...options(r),cap:r.cap,buy:r.buy||10000,first:r.first,turnMs:r.turnMs,bankMs:r.bankMs})
+ r.g.tracked=true
+ note(r,'Tournoi lancé • '+options(r).mode)
+}
 function note(r,text,i=-1){r.chat.push({text,i});r.chat=r.chat.slice(-30)}
 wss.on('connection',(w,req)=>{
  const ip=process.env.RAILWAY_ENVIRONMENT_ID && req.headers['x-real-ip'] || req.socket.remoteAddress
@@ -241,10 +253,13 @@ wss.on('connection',(w,req)=>{
      if(rooms.size>=500)return error('Serveur complet')
      room={buy:20000,code:code(),users:[],host:0,chat:[]};rooms.set(room.code,room)
     }
-    if(!room||room.g||room.users.length>=100||a==='join'&&(room.locked||!owned(room)||!online(room.users[0])))return error('Salon fermé ou introuvable')
+    if(!room||room.g&&!lateOpen(room.g,Date.now())||room.users.length>=capacity(room)||a==='join'&&(room.locked||!owned(room)||!room.g&&!online(room.users[0])))return error('Salon fermé ou introuvable')
     if(room.users.some(x=>x.name===m.name.trim()))return error('Pseudo déjà pris')
+    const profile=typeof m.profile==='string'&&/^[a-f0-9]{64}$/.test(m.profile)?hash('profile:'+m.profile):null
+    if(profile&&room.users.some(x=>x.profile===profile))return error('Profil déjà inscrit')
     token=crypto.randomBytes(32).toString('hex')
-    u={seat:crypto.randomUUID(),name:m.name.trim(),skin:m.skin,key:hash(token),ready:false}
+    u={profile,seat:crypto.randomUUID(),name:m.name.trim(),skin:m.skin,key:hash(token),ready:false}
+    if(room.g)room.g.waiting.push({uid:room.users.length,name:u.name,skin:u.skin})
     room.users.push(u)
     if(a==='create')room.ownerProof=signature(room)
     w.send(JSON.stringify({token,code:room.code}))
@@ -276,7 +291,9 @@ wss.on('connection',(w,req)=>{
   else if(a==='pause'&&r.g&&owned(r)&&i===0&&m.id===r.g.id&&m.seq===r.g.seq&&toggle(r.g,Date.now())){
    note(r,r.g.paused?'Pause demandée par l’hôte':'Le tournoi reprend')
   }else if(!r.g&&owned(r)&&i===0&&a==='settings'){
-   if(![5000,10000,20000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
+   const rules=validate(r,m)
+   if(!rules)return error('Format incompatible avec les places ou les options')
+   if(![5000,10000,20000,50000].includes(m.buy)||![0,1,3].includes(m.first)||typeof m.locked!=='boolean')return error('Réglages refusés')
    const priorDelay=r.delay
    if(m.delay!==undefined){
     if(![-1,0,15,30].includes(m.delay))return error('Délai invalide')
@@ -287,9 +304,9 @@ wss.on('connection',(w,req)=>{
    const turnMs=m.turnMs??r.turnMs??30000,bankMs=m.bankMs??r.bankMs??30000
    if(![15000,30000,45000,60000].includes(turnMs)||![0,15000,30000,60000].includes(bankMs))return error('Durées invalides')
    if(m.delay!==undefined)r.delay=m.delay<0?null:m.delay
-   if(priorDelay!==r.delay||cap!==(r.cap??10)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+   if(JSON.stringify(rules)!==JSON.stringify(options(r))||priorDelay!==r.delay||cap!==(r.cap??10)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
     r.users.forEach(x=>x.ready=false)
-    r.cap=cap;r.turnMs=turnMs;r.bankMs=bankMs;r.buy=m.buy;r.first=m.first
+    r.rules=rules;r.cap=cap;r.turnMs=turnMs;r.bankMs=bankMs;r.buy=m.buy;r.first=m.first
     note(r,'Nouveaux réglages • confirmez à nouveau')
    }
    r.locked=m.locked
@@ -301,9 +318,11 @@ wss.on('connection',(w,req)=>{
    peers.delete(guest.key)
    if(peer){peer.send(JSON.stringify({error:'Accès retiré'}));peer.close()}
    r.locked=true;r.chat=[];note(r,guest.name+' retiré • entrées verrouillées')
-  }else if(a==='ready'&&!r.g)u.ready=!u.ready
-  else if(a==='start'&&!r.g&&owned(r)&&i===0&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
-   r.g=start(r.users,Date.now(),{cap:r.cap,buy:r.buy||10000,first:r.first,turnMs:r.turnMs,bankMs:r.bankMs});note(r,'Tournoi lancé')
+  }else if(a==='ready'&&!r.g){
+   u.ready=!u.ready
+   if(options(r).mode==='Sit & Go'&&r.users.length===capacity(r)&&owned(r)&&r.users.every(x=>online(x)&&x.ready))launch(r)
+  }else if(a==='start'&&!r.g&&owned(r)&&i===0&&options(r).mode!=='Sit & Go'&&r.users.length>=2&&r.users.every(x=>online(x)&&x.ready)){
+   launch(r)
   }else if(a==='again'&&owned(r)&&i===0&&r.g?.phase==='end'){
    delete r.g;r.users=r.users.filter(x=>!x.left);r.chat=[];r.users.forEach(x=>x.ready=false);note(r,'Nouveau tournoi')
   }else if(a==='leave'&&(!r.g||r.g.phase==='end')){
@@ -323,6 +342,8 @@ wss.on('connection',(w,req)=>{
     r.chat=[];sync(r)
    }
    return w.close()
+  }else if(r.g&&['addon','rebuy','show','rabbit'].includes(a)&&extras(r.g,i,m)){
+   note(r,u.name+' • '+({addon:'Add-on demandé',rebuy:'Recave demandée',show:'Cartes montrées',rabbit:'Rabbit Hunt'})[a])
   }else if(!r.g||!play(r.g,i,m)){
    // A delayed or invalid bet must not leave the client on a stale turn.
    // State and deadline are authoritative; never execute the same sequence twice.

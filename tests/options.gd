@@ -21,6 +21,7 @@ func click_button(prefix):
  quit(3)
 func run():
  root.size=Vector2i(1600,900) if OS.get_environment("OPTIONS_DESKTOP")=="1" else Vector2i(844,390)
+ if OS.get_environment("OPTIONS_PORTRAIT")=="1":root.size=Vector2i(390,844)
  app=load("res://main.tscn").instantiate()
  root.add_child(app)
  app.sound=false

@@ -6,6 +6,7 @@ const STOCK=preload("res://stock.gdshader")
 var studio=false
 var four_suits=true
 const CLUB=preload("res://art/club.png")
+const SALON=preload("res://salon.gd")
 const ART=preload("res://club_art.gd")
 const FOIL=preload("res://foil.gdshader")
 const DISPLAY=preload("res://art/cinzel.ttf")
@@ -381,7 +382,9 @@ func measure(keep_layout=false):
   if safe.has_area(): bounds=safe
  var available=bounds.size
  if not keep_layout:
-  upright=available.y>available.x*1.35 and view=="table" and state.has("g") and state.g.phase!="ranking"
+  var table=view=="table" and state.has("g") and state.g.phase!="ranking"
+  var room=view=="lobby"
+  upright=available.y>available.x*1.35 and (table or room)
  var portrait=available.y>available.x and not upright
  if portrait: available=Vector2(available.y,available.x)
  var css=available
@@ -392,7 +395,9 @@ func measure(keep_layout=false):
   compact=upright or css.x<1150 or css.y<615 or portrait or OS.has_feature("mobile") or available.aspect()<1.55
   var small=compact and view in ["home","table","lobby","join","owner","profile"]
   logical=Vector2(1200,660) if small else Vector2(1600,900)
-  if upright: logical=Vector2(1200,2280)
+  if view=="lobby" and drawer=="modes":logical=Vector2(1200,660)
+  if upright:
+   logical=Vector2(720,clampf(720*available.y/available.x,1340,1560)) if view=="lobby" else Vector2(1200,2280)
  ui.rotation=PI/2 if portrait else 0
  ui.position=bounds.position+(Vector2(bounds.size.x,0) if portrait else Vector2.ZERO)
  var fit=Vector2(available.x/logical.x,available.y/logical.y)
@@ -414,7 +419,7 @@ func reflow():
    measure(true)
    position_web_input()
    return
- if not state and get_viewport().gui_get_focus_owner() is LineEdit:
+ if (not state or view=="lobby") and get_viewport().gui_get_focus_owner() is LineEdit:
   measure(true)
   return
  if is_instance_valid(chat_entry): draft=chat_entry.text
@@ -442,7 +447,16 @@ func reset():
  action_time = null
  chat_entry = null
  if view=="home": return
- if view in ["owner","settings","rules","profile","join","final","lobby"]:
+ if view=="lobby":
+  var bg=pic(CLUB,0,0,logical.x,logical.y)
+  bg.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+  if quality:
+   bg.material=ShaderMaterial.new()
+   bg.material.shader=preload("res://salon.gdshader")
+  else:
+   panel(0,0,logical.x,logical.y,Color("06162fe3"),Color.TRANSPARENT,0)
+  return
+ if view in ["owner","settings","rules","profile","join","final"]:
   pic(CLUB,0,0,logical.x,logical.y)
   panel(0,0,logical.x,logical.y,Color("03100faf"),Color.TRANSPARENT,0)
  else:
@@ -1107,7 +1121,7 @@ func ceremony():
  label.add_theme_font_override("font",DISPLAY)
  label.pivot_offset=Vector2(250,140)
  foil(label,500,280)
- txt(mode_caption()+"   •   %d joueurs"%state.users.size(),cx-410,cy+135,820,60,32,IVORY)
+ txt(mode_caption()+"   •   %d joueurs"%state.users.size(),cx-350,cy+135,700,60,28 if upright else 32,IVORY)
  txt("Blindes %d / %d    ·    %d jetons"%[[10,20,30,50][state.first],[20,40,60,100][state.first],state.buy],cx-410,cy+200,820,47,24,MINT)
  var remaining=clampf((state.launchAt-state.now)/1000.0,0,3)
  var tw=label.create_tween()
@@ -1120,31 +1134,6 @@ func ceremony():
   else: tw.tween_interval(span)
  tw.tween_callback(label.set_text.bind("♠"))
 
-func lobby_seats(first,center,start,step):
- var count=mini(10,state.users.size()-first)
- var columns=ceili(count/2.0) if count>5 else count
- var line_height=180 if compact and state.users.size()>10 else 205
- var diameter=110 if line_height==180 else 130
- if count<=5:
-  start+=86
-  var ready=state.users.filter(func(u):return u.ready and u.on).size()
-  txt("Salon privé    ·    %d sur %d prêts"%[ready,state.users.size()],center-360,start-78,720,47,26,GOLD)
-  ornament("motif",center-164,start-29,328,14,Color("c89d60"))
- for i in count:
-  var u=state.users[first+i]
-  var row=int(i/columns)
-  var n=mini(columns,count-row*columns)
-  var x=center+step*(i%columns-(n-1)*.5)
-  var y=start+row*line_height
-  var color=MINT if u.ready and u.on else (GOLD if u.on else Color("be7971"))
-  panel(x-step*.46,y+diameter*.5,step*.92,diameter*.5+63,Color("091419e3"),Color("435149"),20)
-  medallion(u.skin,x,y+diameter/2,diameter,color)
-  if first+i==state.host:
-   panel(x+20,y+diameter-40,41,41,INK,GOLD,21)
-   txt("♛",x+20,y+diameter-40,41,41,25,GOLD)
-  txt(u.name,x-step*.44,y+diameter-1,step*.88,33,23,IVORY)
-  txt(("Prêt" if u.ready else "En attente") if u.on else "Hors ligne",x-step*.45,y+diameter+29,step*.9,29,19,color)
-
 func lobby():
  view="lobby"
  reset()
@@ -1152,35 +1141,24 @@ func lobby():
   drawer=""
   ceremony()
   return
+ var salon=SALON.new(self)
  if drawer=="modes" and state.me==state.host:
-  mode_panel()
+  salon.chooser()
   return
- if compact:
-  compact_lobby()
+ if upright and drawer!="":
+  match drawer:
+   "manage":salon.manage()
+   "formats","variants":salon.formats()
+   "career":career_panel()
+   "chat","chat_filters":salon.chat()
   return
- fullscreen_button(1245,28)
- txt("RG POKER",30,20,300,65,35,GOLD).add_theme_font_override("font",DISPLAY)
- btn("Quitter",1380,28,170,54,home)
- panel(50,108,1130,734,Color("071613bf"))
- txt("VOTRE CODE",100,128,250,42,18,DIM)
- txt(code,100,175,250,54,39,GOLD,true)
- btn("Copier",370,158,150,58,copy_code)
- lobby_tools()
- var ready=state.users.size()>=2 and state.users.all(func(person):return person.ready and person.on)
- var first=page_start(state.users.size(),466,675)
- lobby_seats(first,615,250,215)
- enamel(btn("Annuler mon accord" if state.users[state.me].ready else "Je suis prêt",145,733,415,71,send.bind({"a":"ready"}),true,23),"azure")
- if state.rules.mode=="Sit & Go":
-  txt("Départ à %d joueurs prêts"%state.capacity,610 if compact else 640,540 if compact else 733,540,80,24,GOLD)
- elif state.host==state.me:
-  var b=btn("Lancer le tournoi",647,733,415,71,send.bind({"a":"start"}),ready,23)
-  enamel(b,"gold")
-  b.disabled=not ready
- else: txt("L’hôte lance le tournoi",640,733,420,71)
- chat(110)
- if drawer=="manage": manage()
- elif drawer in ["formats","variants"]: format_panel()
- elif drawer=="career": career_panel()
+ if drawer=="chat_filters":drawer="chat"
+ salon.waiting_room()
+ if not compact:chat(12)
+ if drawer=="chat":compact_chat()
+ elif drawer=="manage":manage()
+ elif drawer in ["formats","variants"]:format_panel()
+ elif drawer=="career":career_panel()
 
 func copy_code():
  if OS.has_feature("web"):
@@ -2079,30 +2057,6 @@ func compact_mute():
  for j in state.users.size():
   btn(("Afficher " if j in muted else "Masquer ")+state.users[j].name,294+308*(j%2),81+int(j/2)*87,302,78,toggle_mute.bind(j),false,20)
 
-func compact_lobby():
- finish(panel(0,0,1200,102),"13243b","060910")
- txt("CODE",126,11,122,26,17,DIM)
- txt(code,126,37,122,50,34,GOLD,true)
- btn("Copier",250,12,135,78,copy_code,false,23)
- lobby_tools()
- btn("Chat",903,12,119,78,toggle_drawer.bind("chat"),drawer=="chat",23)
- btn("Quitter",1032,12,153,78,home,false,23)
- var ready=state.users.size()>=2 and state.users.all(func(person):return person.ready and person.on)
- var first=page_start(state.users.size(),478,474)
- lobby_seats(first,600,108,229)
- enamel(btn("Annuler mon accord" if state.users[state.me].ready else "Je suis prêt",38,540,540,92,send.bind({"a":"ready"}),true,29),"azure")
- if state.rules.mode=="Sit & Go":
-  txt("Départ à %d joueurs prêts"%state.capacity,610 if compact else 640,540 if compact else 733,540,80,24,GOLD)
- elif state.host==state.me:
-  var b=btn("Lancer le tournoi",622,540,540,92,send.bind({"a":"start"}),ready,29)
-  enamel(b,"gold")
-  b.disabled=not ready
- else: txt("L’hôte lance le tournoi",622,540,540,92,25)
- if drawer=="chat": compact_chat()
- if drawer=="manage": manage()
- elif drawer in ["formats","variants"]: format_panel()
- elif drawer=="career": career_panel()
-
 func fullscreen_button(x,y):
  btn("Écran",x,y,88,54,fullscreen,false,18)
 
@@ -2217,24 +2171,6 @@ func audio_panel(x,y):
 func mode_caption():
  return state.rules.mode+"  ·  "+state.rules.get("variant","No Limit")
 
-func lobby_tools():
- var host=state.me==state.host
- var seats=2 if state.rules.mode=="Heads-up" else state.cap
- var count="%d/%d   ·   %d/table"%[state.users.size(),state.capacity,seats]
- var summary="Entrées fermées" if state.locked else count
- var x=395 if compact else 542
- var y=12 if compact else 149
- var width=498 if compact else 604
- var manage_width=154 if compact else 190
- btn("Profil",12 if compact else 350,12 if compact else 28,110 if compact else 150,78 if compact else 54,toggle_drawer.bind("career"),false,21)
- if host:
-  btn("Gérer\n"+summary,x,y,manage_width,78,toggle_drawer.bind("manage"),false,17 if compact else 20)
-  x+=manage_width+10
-  width-=manage_width+10
- var label="Mode de jeu" if host else summary
- var action=open_mode_choice if host else toggle_drawer.bind("formats")
- enamel(btn(label+"\n"+mode_caption(),x,y,width,78,action,false,20 if compact else 23),"azure")
-
 func cycle_delay():
  var values=[-1,0,15,30]
  var delay=values[(values.find(int(state.delay))+1)%4]
@@ -2309,46 +2245,6 @@ func confirm_mode():
    return
  lobby()
 
-func mode_panel():
- var x=logical.x/2-568
- var y=logical.y/2-316
- var data=mode_settings()
- finish(panel(x,y,1136,632,INK,GOLD,26),"132a48","040c18")
- txt("Choisis ton mode de jeu",x+30,y+9,810,66,38,GOLD,true).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
- if mode_pick.initial:
-  txt("HÔTE   ·   "+code,x+846,y+12,261,60,24,MINT)
- else:
-  var cancel=btn("Annuler",x+890,y+14,215,58,toggle_tab.bind(mode_pick.back),false,23)
-  cancel.disabled=mode_sending
- var details={
-  "Classique":"Tournoi standard","Turbo":"Blindes rapides","Hyper Turbo":"Blindes très rapides",
-  "Deep Stack":"Tapis de départ augmenté","Heads-up":"Duel à deux","Bounty":"100 points par élimination",
-  "Freezeout":"Sans recave ni add-on","Sit & Go":"Départ à %d joueurs prêts"%state.cap}
- txt("FORMAT DU TOURNOI",x+30,y+80,300,42,21,MINT).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
- txt("%s    ·    %d jetons    ·    %d min / niveau"%[details[data.mode],data.buy,data.levelMs/60000],x+330,y+80,772,42,22,IVORY).horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
- for j in MODES.size():
-  var mode=MODES[j]
-  var b=btn(mode,x+30+272*(j%4),y+134+int(j/4)*83,260,72,pick_rule.bind("mode",mode),false,25)
-  enamel(b,"gold" if mode==data.mode else "slate")
-  b.disabled=mode_sending or not mode_fits(mode)
- txt("VARIANTE DE HOLD’EM",x+30,y+309,850,42,21,MINT).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
- var j=0
- for key in VARIANTS:
-  var b=btn(key,x+30+j*218,y+363,205,74,pick_rule.bind("variant",key),false,23)
-  enamel(b,"azure" if key==data.variant else "slate")
-  b.disabled=mode_sending
-  j+=1
- txt(VARIANTS[data.variant],x+26,y+445,1084,64,24,IVORY)
- var fits=mode_fits(data.mode)
- var changed=data.mode!=state.rules.mode or data.variant!=state.rules.get("variant","No Limit")
- var hint="Tu pourras modifier ce choix avant le départ."
- if changed and state.users.any(func(u):return u.ready):hint="Chaque joueur devra confirmer à nouveau."
- if not fits:hint="Trop de joueurs pour ce format."
- txt(hint,x+30,y+524,612,78,22,DIM if fits else Color("ff947d"))
- var confirm=btn("Validation…" if mode_sending else "Valider le mode",x+662,y+516,440,92,confirm_mode,true,28)
- enamel(confirm,"gold")
- confirm.disabled=mode_sending or not fits
-
 func format_panel():
  var x=logical.x/2-545
  var y=logical.y/2-306
@@ -2378,25 +2274,44 @@ func format_panel():
  else:
   enamel(btn("Choix de l’hôte   ·   "+mode_caption()+"      ›",x+18,y+90,1050,76,toggle_drawer.bind("variants"),false,25),"azure")
  txt(VARIANTS[o.get("variant","No Limit")],x+18,y+170,1050,65,23,IVORY)
+ rule_controls(x,y)
+
+func rule_controls(x,y):
+ var o=state.rules
+ var host=state.me==state.host
  var freeze=o.mode=="Freezeout"
  var labels=["Places par table   ·   %d"%(2 if o.mode=="Heads-up" else state.cap),"Niveaux   %d min"%(o.levelMs/60000),"Capital   %d"%state.buy,"Recaves   "+("∞" if o.rebuys<0 else str(int(o.rebuys))),"Add-on   "+("Oui" if o.addon else "Non"),"Retard   %d min"%o.late,"Feutre   "+("Libre" if o.theme<0 else FABRICS[o.theme])]
  var callbacks=[cycle_cap,next_rule.bind("levelMs",[60000,120000,240000,360000,600000]),next_rule.bind("buy",[5000,10000,20000,50000]),next_rule.bind("rebuys",[0,1,2,3,-1]),change_rule.bind("addon",not o.addon),next_rule.bind("late",[0,5,10,20]),next_rule.bind("theme",[-1,0,1,2])]
  for j in labels.size():
-  var b=btn(labels[j],x+18+352*(j%3),y+250+int(j/3)*85,340,76,callbacks[j],false,22)
+  var b:Button
+  if upright:
+   b=btn(labels[j],24+344*(j%2),y+int(j/2)*113,328,98,callbacks[j],false,24)
+   b.add_theme_color_override("font_disabled_color",DIM)
+  else:b=btn(labels[j],x+18+352*(j%3),y+250+int(j/3)*85,340,76,callbacks[j],false,22)
   b.disabled=not host or (freeze and j in [3,4]) or (j==5 and o.mode in ["Heads-up","Sit & Go"]) or (j==0 and o.mode=="Heads-up")
  var small=[10,20,30,50][int(state.first)]
- txt("Blindes %d / %d    ·    Tour %d s    ·    Réserve %d s"%[small,2*small,state.turnMs/1000,state.bankMs/1000],x+370,y+420,692,76,23,IVORY)
+ var timing="Blindes %d / %d    ·    Tour %d s    ·    Réserve %d s"%[small,2*small,state.turnMs/1000,state.bankMs/1000]
+ if upright:
+  txt(timing,22,y+480,676,80,24,IVORY)
+  txt("Recave ou add-on = un capital de départ.\nCrédit à la prochaine main.",24,y+585,672,100,23,DIM)
+  txt("100 points par élimination" if o.mode=="Bounty" else "Modifier les règles annule les accords.",24,y+709,672,70,24,GOLD)
+  return
+ txt(timing,x+370,y+420,692,76,23,IVORY)
  txt("Recave ou add-on = un capital de départ. Crédit à la prochaine main.",x+10,y+510,1070,43,21,DIM)
  txt("100 points par élimination" if o.mode=="Bounty" else "Modifier les règles annule les accords.",x+10,y+551,1070,42,21,GOLD)
 
 func career_panel():
- var x=logical.x/2-552
- var y=logical.y/2-300
+ var x=30 if upright else logical.x/2-552
+ var y=26 if upright else logical.y/2-300
  var shade=panel(0,0,logical.x,logical.y,Color("000910ea"))
  shade.mouse_filter=Control.MOUSE_FILTER_STOP
- panel(x,y,1104,600,INK,GOLD)
- btn("Fermer",x+880,y+16,207,67,toggle_drawer.bind(""),true,24)
- txt("Mon parcours",x+23,y+17,645,64,35,GOLD,true)
+ if upright:
+  btn("Fermer",490,28,192,82,toggle_drawer.bind(""),true,27)
+  txt("Mon parcours",26,28,440,82,38,GOLD,true)
+ else:
+  panel(x,y,1104,600,INK,GOLD)
+  btn("Fermer",x+880,y+16,207,67,toggle_drawer.bind(""),true,24)
+  txt("Mon parcours",x+23,y+17,645,64,35,GOLD,true)
  var p=state.profile.mine
  if p:
   var n=maxi(1,int(p.played))
@@ -2405,12 +2320,16 @@ func career_panel():
   for j in p.results.size():
    var h=15+75*float(p.results[j].score)/maxi(1,int(p.score))
    panel(x+615-29*j,y+485-h,22,h,GOLD,Color.TRANSPARENT,3)
-  txt("   ♦   ".join(p.badges),x+12,y+501,1080,68,20,GOLD)
+  var awards=txt("   ♦   ".join(p.badges),x+12,y+501,636 if upright else 1080,115 if upright else 68,20,GOLD)
+  awards.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
  else: txt("Termine un tournoi pour obtenir un rang.",x+16,y+163,632,80,23,DIM)
- txt("Classement général",x+670,y+97,409,57,26,GOLD)
+ var left=x if upright else x+665
+ var top=658 if upright else y+97
+ var width=660 if upright else 420
+ txt("Classement général",left,top,width,57,29,GOLD)
  for j in state.profile.top.size():
   var row=state.profile.top[j]
-  txt("%d.   %s   ·   %d pts"%[j+1,row.name,row.score],x+665,y+159+57*j,420,53,22,MINT if row.name=="Moi" else IVORY)
+  txt("%d.   %s   ·   %d pts"%[j+1,row.name,row.score],left,top+62+57*j,width,53,25 if upright else 22,MINT if row.name=="Moi" else IVORY)
 
 func manage():
  if state.me!=state.host: return

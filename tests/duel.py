@@ -53,7 +53,7 @@ with sync_playwright() as pw:
  p.wait_for_timeout(800)
  p.mouse.click(732,462)  # Valider le mode
  p.wait_for_timeout(800)
- p.mouse.click(380,42)
+ p.mouse.click(489,110)
  p.wait_for_timeout(800)
  p.screenshot(path='/tmp/admin.png')
  p.mouse.click(235,241)

@@ -57,15 +57,15 @@ with sync_playwright() as pw:
  until(lambda:states)
  p.wait_for_timeout(1450)
  tap(325,110)  # Turbo
- tap(580,244)  # Bomb Pot
+ tap(580,258)  # Bomb Pot
  assert states[-1]['rules']['mode']=='Classique' and states[-1]['rules']['variant']=='No Limit'
  shot('options')
  tap(643,340)
  until(lambda:states[-1]['rules']['mode']=='Turbo' and states[-1]['rules']['variant']=='Bomb Pot')
  p.wait_for_timeout(800)
- tap(510,32)  # Mode de jeu
+ tap(158,76)  # Mode de jeu
  tap(135,110)
- tap(135,244)
+ tap(135,258)
  tap(643,340)
  until(lambda:states[-1]['rules']['mode']=='Classique' and states[-1]['rules']['variant']=='No Limit')
  p.evaluate("""code=>{

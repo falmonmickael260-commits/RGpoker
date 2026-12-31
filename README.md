@@ -125,11 +125,15 @@ Version jouable en validation. Les personnages sont des illustrations en buste a
 
 ## Écrans et commandes tactiles
 
-Le client recalcule la disposition lors des changements de taille. Le mode compact s’active sur mobile, en portrait, en dessous de 1 150 pixels de largeur ou de 615 pixels de hauteur, ainsi que sur les écrans plus carrés. Sur le Web les seuils utilisent les pixels CSS. Sur un téléphone tenu verticalement, la partie utilise une table verticale. Certains menus utilisent le paysage.
+Le client recalcule la disposition lors des changements de taille. Le mode compact s’active sur mobile, en portrait, en dessous de 1 150 pixels de largeur ou de 615 pixels de hauteur, ainsi que sur les écrans plus carrés. Sur le Web les seuils utilisent les pixels CSS. Sur un téléphone tenu verticalement, la sélection du mode, le salon, ses réglages et la table restent en portrait. Certains écrans avant la création du salon utilisent le paysage.
+
+Dans le salon, la couronne identifie l’hôte et la coche indique un joueur prêt. La jauge tient compte de tous les inscrits connectés et prêts, même sur les autres pages. Touche le code à côté du logo pour le copier. Le bouton **Mode de jeu** affiche la sélection validée. Les invités consultent **Règles du tournoi** au même endroit.
 
 Sur la table Club, le montant doré sous le pseudo est le capital restant. Une pile et un montant sur le tapis indiquent la mise du tour en cours. Chat et Tournoi ouvrent des panneaux refermables avec le même bouton. Les commandes restent en bas. Le raccourci Tapis sélectionne le montant et la relance se confirme séparément.
 
 Le haut-parleur à gauche de **Tournoi** coupe ou réactive le son sans fermer la table. **Tournoi → Audio** permet de choisir l’ambiance, son volume, les bruitages, les alertes et les vibrations. Le navigateur ou l’application mémorise ces choix localement.
+
+Depuis la racine, lancer `godot --headless --path client --script ../tests/lobby_layout.gd` pour contrôler les limites et chevauchements des boutons du salon sur cinq tailles d’écran. Le test utilise des listes de joueurs simulées. Pour le parcours réseau de l’hôte et de l’invité, `tests/options.gd` accepte `OPTIONS_PORTRAIT=1` avec un serveur local de test et sa clé propriétaire.
 
 Depuis la racine, lancer `python tests/responsive.py` avec le serveur local actif, Chromium, Pillow et Playwright Python. Le test ouvre un salon avec neuf autres clients, vérifie le tapis bleu sur cinq formats pendant la main puis actionne la relance tactile. Il écrit les captures dans /tmp/royale-*.png. Les essais dans Chromium ne remplacent pas une validation sur appareil physique.
 

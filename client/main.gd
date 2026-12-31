@@ -1611,6 +1611,10 @@ func tournament_panel(g):
    for k in 5:
     txt(rows[j][k],x+[16,117,409,585,723][k],y+75+j*33,[93,280,166,135,174][k],33,21,GOLD if not j else (MINT if order[j-1].i==state.me else IVORY))
  elif drawer=="log":
+  var p=g.ps[state.me]
+  var hands=maxi(1,int(p.played))
+  var rates="VPIP %.1f %%    PFR %.1f %%    3-bet %.1f %%    Tapis gagnés %d"%[100.0*p.get("vpip",0)/hands,100.0*p.get("pfr",0)/hands,100.0*p.get("three",0)/maxi(1,int(p.get("chances",0))),p.get("allInWins",0)]
+  txt(rates,x+12,y+75,892,39,20,GOLD)
   var lines=g.log.slice(-9)
   for j in lines.size(): txt(lines[j],x+12,y+118+j*36,892,36,22)
  else:
@@ -1623,13 +1627,53 @@ func tournament_panel(g):
   btn("‹",x+21,y+93,103,71,history_step.bind(1),false,35)
   btn("›",x+790,y+93,103,71,history_step.bind(-1),false,35)
   txt("Main %d"%item.hand,x+128,y+78,656,39,23,GOLD)
-  for j in item.board.size(): card(item.board[j],x+281+j*73,y+122,60,false)
+  var timeline=create_tween().bind_node(ui.get_child(0))
+  var caption=txt("",x+125,y+192,660,30,18,MINT)
+  var cards=[]
+  for j in item.board.size():
+   var face=card(item.board[j],x+281+j*73,y+117,52,false)
+   face.visible=false
+   cards.append(face)
+  var names=item.get("names",g.ps.map(func(q):return q.name))
+  var actions=item.get("actions",[])
+  for action in actions:
+   var line="%s   ·   %s   +%d"%[names[action.i],action.a,action.amount]
+   timeline.tween_callback(replay_step.bind(cards,action.street,caption,line))
+   timeline.tween_interval(.65)
+  for street in [3,4,5]:
+   if item.board.size()>=street and (not actions or actions[-1].street<street):
+    timeline.tween_callback(replay_step.bind(cards,street,caption,""))
+    timeline.tween_interval(.6)
+  timeline.tween_callback(replay_step.bind(cards,item.board.size(),caption,"Résultat"))
   var list=put(ScrollContainer.new(),x+30,y+223,856,213)
   var entries=VBoxContainer.new()
   list.add_child(entries)
   for r in item.results:
-   var entry=txt("%s   +%d   ·   %s"%[g.ps[r.i].name,r.amount,r.name],0,0,811,44,23,IVORY,false,entries)
+   var entry=txt("%s   +%d   ·   %s"%[names[r.i],r.amount,r.name],0,0,811,44,23,IVORY,false,entries)
    entry.custom_minimum_size=Vector2(811,44)
+
+  for pot in item.get("awards",[]):
+   var payouts=pot.paid.map(func(q):return names[q.i]+" +%d"%q.amount)
+   history_line(entries,("Retour " if pot.refund else "Pot ")+str(int(pot.size))+"   ·   "+", ".join(payouts))
+  for j in item.get("revealed",[]).size():
+   if item.revealed[j]: history_line(entries,names[j]+"   ·   "+"  ".join(item.revealed[j]))
+  for action in actions:
+   history_line(entries,"%s   ·   %s   ·   %s  +%d"%[{0:"Préflop",3:"Flop",4:"Turn",5:"River"}[int(action.street)],names[action.i],action.a,action.amount])
+
+func history_line(entries,line):
+ var row=txt(line,0,0,811,42,21,DIM,false,entries)
+ row.custom_minimum_size=Vector2(811,42)
+
+func replay_step(cards,count,caption,line):
+ if not is_instance_valid(caption): return
+ caption.text=line
+ for j in mini(int(count),cards.size()):
+  var face=cards[j]
+  if not face.visible:
+   face.visible=true
+   if quality:
+    face.scale.x=0
+    face.create_tween().tween_property(face,"scale:x",1.0,.22)
 
 func history_step(delta):
  show_index+=delta

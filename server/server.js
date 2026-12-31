@@ -47,7 +47,7 @@ function snapshot(r,i){
   s.host=owned(r)?ids.indexOf(0):-1
  }
  if(!g)return s
- const {deck,ps,...state}=g
+ const {deck,ps,actions,...state}=g
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
  const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/(g.levelMs||420000))
  const mine=ps[i]
@@ -80,7 +80,19 @@ function requestOdds(r,g){
  worker.postMessage(g.ps.filter(p=>!p.fold).map(({i,cards})=>({i,cards})))
 }
 const queued=new WeakSet()
+function storeHand(r,g){
+ if(!g?.id||!['pause','end'].includes(g.phase)||g.archived===g.hand)return
+ const hand=g.history?.[0]
+ if(!hand||hand.hand!==g.hand||!/^[a-f0-9-]{36}$/.test(g.id))return
+ const folder=dir+'/history/'+g.id
+ fs.mkdirSync(folder,{recursive:true,mode:0o700})
+ const file=folder+'/'+g.hand+'.json'
+ fs.writeFileSync(file+'.tmp',JSON.stringify(hand),{mode:0o600})
+ fs.renameSync(file+'.tmp',file)
+ g.archived=g.hand
+}
 function sync(r,table){
+ for(const g of r.g?.tables||[r.g])storeHand(r,g)
  r.saved=Date.now()
  const f=dir+'/'+r.code+'.json'
  fs.writeFileSync(f+'.tmp',JSON.stringify(r),{mode:0o600,flush:true})

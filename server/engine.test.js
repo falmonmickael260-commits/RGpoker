@@ -198,3 +198,18 @@ test('énumération complète des tableaux publics',()=>{
  a.equal(o.tie[0],o.tie[2])
  a.ok(o.tie[0]>90)
 })
+test('historique sans cartes couchées et fréquences préflop',()=>{
+ const g=make(3),first=g.turn
+ play(g,'raise',60)
+ const second=g.turn
+ play(g,'raise',120)
+ play(g,'fold');play(g,'fold')
+ const h=g.history[0]
+ a.equal(h.revealed.flat().length,0)
+ a.equal(h.actions.length,6)
+ a.equal(g.ps[first].vpip,1)
+ a.equal(g.ps[second].three,1)
+ a.equal(g.ps[second].chances,1)
+ a.equal(g.ps[second].pfr,1)
+ a.equal(h.awards.reduce((sum,p)=>sum+p.size,0),200)
+})

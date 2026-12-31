@@ -51,7 +51,9 @@ with sync_playwright() as pw:
  }""",initial['code'])
  until(lambda:len(states[-1]['users'])==2 and states[-1]['users'][1]['ready'])
  p.wait_for_timeout(800)
- p.mouse.click(490,48)
+ p.mouse.click(732,462)  # Valider le mode
+ p.wait_for_timeout(800)
+ p.mouse.click(380,42)
  p.wait_for_timeout(800)
  p.screenshot(path='/tmp/admin.png')
  p.mouse.click(235,241)

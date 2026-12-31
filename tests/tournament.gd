@@ -34,6 +34,9 @@ func run():
  app.nick="Host10"
  app.connect_room("create",OS.get_environment("OWNER_KEY"))
  if not await wait_for(func():return app.state.has("users")): fail("create failed");return
+ if app.drawer!="modes":fail("host choice missing");return
+ app.confirm_mode()
+ if app.drawer!="" or app.state.rules.mode!="Classique" or app.state.rules.variant!="No Limit":fail("default mode not accepted");return
  for i in range(1,10):
   var peer=WebSocketPeer.new()
   guests.append(peer)
@@ -74,6 +77,7 @@ func run():
  if app.view!="final":fail("final screen lost");return
  app.send({"a":"again"})
  if not await wait_for(func():return app.view=="lobby" and not app.state.has("g")):fail("replay failed");return
+ if app.drawer!="modes":fail("mode choice missing on replay");return
  print("Godot tournament: ten seats, four streets, all-in, final ranking, replay OK")
  for peer in guests:peer.close()
  app.ws.close()

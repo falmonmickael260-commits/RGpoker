@@ -87,8 +87,10 @@ func run():
  if not await wait_for(func():return app.state.users.size()==2 and not room_state.is_empty()):
   printerr("guest join timeout");quit(3);return
  var variant=OS.get_environment("BET_VARIANT")
+ if app.drawer!="modes":printerr("missing mode choice");quit(30);return
+ if variant:app.pick_rule("variant",variant)
+ app.confirm_mode()
  if variant:
-  app.change_rule("variant",variant)
   if not await wait_for(func():return app.state.rules.variant==variant and room_state.rules.variant==variant):
    printerr("variant not applied");quit(20);return
  app.send({"a":"ready"});guest.send_text(JSON.stringify({"a":"ready"}))

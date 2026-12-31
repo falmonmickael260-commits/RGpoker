@@ -56,20 +56,18 @@ with sync_playwright() as pw:
  p.mouse.click(420,234)
  until(lambda:states)
  p.wait_for_timeout(1450)
- tap(420,37)
- p.wait_for_timeout(750)
- tap(423,51)
- p.wait_for_timeout(750)
- tap(330,89)
- until(lambda:states[-1]['rules']['mode']=='Turbo')
+ tap(325,110)  # Turbo
+ tap(580,244)  # Bomb Pot
+ assert states[-1]['rules']['mode']=='Classique' and states[-1]['rules']['variant']=='No Limit'
  shot('options')
- tap(141,89)
- until(lambda:states[-1]['rules']['mode']=='Classique')
- p.wait_for_timeout(700)
- tap(702,40)
- p.wait_for_timeout(600)
- tap(701,51)
+ tap(643,340)
+ until(lambda:states[-1]['rules']['mode']=='Turbo' and states[-1]['rules']['variant']=='Bomb Pot')
  p.wait_for_timeout(800)
+ tap(510,32)  # Mode de jeu
+ tap(135,110)
+ tap(135,244)
+ tap(643,340)
+ until(lambda:states[-1]['rules']['mode']=='Classique' and states[-1]['rules']['variant']=='No Limit')
  p.evaluate("""code=>{
  window.friends=Array.from({length:9},(_,i)=>{
  const s=new WebSocket('ws://127.0.0.1:8080')

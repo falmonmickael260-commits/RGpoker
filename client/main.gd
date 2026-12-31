@@ -41,6 +41,8 @@ const VARIANTS={
  "Mix":"Une main de No Limit, une de Pot Limit, puis une de Bomb Pot."
 }
 const MODES=["Classique","Turbo","Hyper Turbo","Deep Stack","Heads-up","Bounty","Freezeout","Sit & Go"]
+var mode_pick={}
+var mode_sending=false
 var selected_guest=""
 var warned=false
 var knobs={}
@@ -846,6 +848,8 @@ func home():
  motion.clear()
  restoring=false
  drawer=""
+ mode_pick={}
+ mode_sending=false
  send({"a":"leave"})
  ws.close()
  ws=WebSocketPeer.new()
@@ -897,6 +901,7 @@ func _process(delta):
     request_sent=true
     last_packet=now
   var before=state
+  var connecting=authenticating
   var render_needed=false
   var received_state=false
   var error_message=""
@@ -972,12 +977,28 @@ func _process(delta):
     render_needed=true
    state=msg
    sync_time=now
+  if mode_sending and error_message:
+   mode_sending=false
+   if drawer=="modes":lobby()
   if received_state:
    check_plan()
    if render_needed:
     var focused=is_instance_valid(chat_entry) and chat_entry.has_focus()
     if is_instance_valid(chat_entry): draft=chat_entry.text
     if before.has("g")!=state.has("g"): drawer=""
+    if state.has("g") or state.has("launchAt") or state.me!=state.host:
+     mode_sending=false
+     mode_pick.clear()
+     if drawer=="modes":drawer=""
+    elif not before.has("users") or before.has("g"):
+     # Only on entry to a new lobby, never on a chat or readiness update.
+     init_mode_choice(true)
+    elif mode_sending:
+     if state.rules.mode==mode_pick.mode and state.rules.get("variant","No Limit")==mode_pick.variant:
+      mode_sending=false
+      drawer=""
+     elif connecting:
+      mode_sending=false
     var same_turn=before.has("g") and state.has("g") and before.g.id==state.g.id and before.g.seq==state.g.seq
     if state.has("g"):
      if same_turn and view=="table" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -1086,7 +1107,7 @@ func ceremony():
  label.add_theme_font_override("font",DISPLAY)
  label.pivot_offset=Vector2(250,140)
  foil(label,500,280)
- txt(state.rules.mode+"   •   %d joueurs"%state.users.size(),cx-410,cy+135,820,60,32,IVORY)
+ txt(mode_caption()+"   •   %d joueurs"%state.users.size(),cx-410,cy+135,820,60,32,IVORY)
  txt("Blindes %d / %d    ·    %d jetons"%[[10,20,30,50][state.first],[20,40,60,100][state.first],state.buy],cx-410,cy+200,820,47,24,MINT)
  var remaining=clampf((state.launchAt-state.now)/1000.0,0,3)
  var tw=label.create_tween()
@@ -1131,6 +1152,9 @@ func lobby():
   drawer=""
   ceremony()
   return
+ if drawer=="modes" and state.me==state.host:
+  mode_panel()
+  return
  if compact:
   compact_lobby()
   return
@@ -1141,7 +1165,7 @@ func lobby():
  txt("VOTRE CODE",100,128,250,42,18,DIM)
  txt(code,100,175,250,54,39,GOLD,true)
  btn("Copier",370,158,150,58,copy_code)
- lobby_tools(555,151,572,73)
+ lobby_tools()
  var ready=state.users.size()>=2 and state.users.all(func(person):return person.ready and person.on)
  var first=page_start(state.users.size(),466,675)
  lobby_seats(first,615,250,215)
@@ -1155,8 +1179,7 @@ func lobby():
  else: txt("L’hôte lance le tournoi",640,733,420,71)
  chat(110)
  if drawer=="manage": manage()
- elif drawer=="formats": format_panel()
- elif drawer=="variants": variant_panel()
+ elif drawer in ["formats","variants"]: format_panel()
  elif drawer=="career": career_panel()
 
 func copy_code():
@@ -2058,12 +2081,12 @@ func compact_mute():
 
 func compact_lobby():
  finish(panel(0,0,1200,102),"13243b","060910")
- txt("CODE",145,14,133,26,17,DIM)
- txt(code,145,38,133,50,36,GOLD,true)
- btn("Copier",283,19,170,77,copy_code,false,26)
- lobby_tools(465,19,325,77)
- btn("Chat",804,19,172,77,toggle_drawer.bind("chat"),drawer=="chat",26)
- btn("Quitter",992,19,172,77,home,false,26)
+ txt("CODE",126,11,122,26,17,DIM)
+ txt(code,126,37,122,50,34,GOLD,true)
+ btn("Copier",250,12,135,78,copy_code,false,23)
+ lobby_tools()
+ btn("Chat",903,12,119,78,toggle_drawer.bind("chat"),drawer=="chat",23)
+ btn("Quitter",1032,12,153,78,home,false,23)
  var ready=state.users.size()>=2 and state.users.all(func(person):return person.ready and person.on)
  var first=page_start(state.users.size(),478,474)
  lobby_seats(first,600,108,229)
@@ -2077,8 +2100,7 @@ func compact_lobby():
  else: txt("L’hôte lance le tournoi",622,540,540,92,25)
  if drawer=="chat": compact_chat()
  if drawer=="manage": manage()
- elif drawer=="formats": format_panel()
- elif drawer=="variants": variant_panel()
+ elif drawer in ["formats","variants"]: format_panel()
  elif drawer=="career": career_panel()
 
 func fullscreen_button(x,y):
@@ -2192,19 +2214,26 @@ func audio_panel(x,y):
   audio_buttons[key]=b
  refresh_audio()
 
-func lobby_tools(x,y,w,h):
- var small=[10,20,30,50][int(state.get("first",0))]
- var caption="%s · %d · %d/%d"%[state.rules.mode,state.buy,small,2*small]
- btn("Profil",24 if compact else 370,19 if compact else 113,120 if compact else 150,77 if compact else 42,toggle_drawer.bind("career"),false,20)
- if state.rules.get("variant","No Limit")!="No Limit":
-  caption=state.rules.mode+"  ·  "+state.rules.variant
+func mode_caption():
+ return state.rules.mode+"  ·  "+state.rules.get("variant","No Limit")
+
+func lobby_tools():
+ var host=state.me==state.host
  var seats=2 if state.rules.mode=="Heads-up" else state.cap
  var count="%d/%d   ·   %d/table"%[state.users.size(),state.capacity,seats]
- var title="Entrées fermées" if state.get("locked",false) else count
- if state.me==state.host:
-  btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + count+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
- else:
-  btn(title+"\n"+caption,x,y,w,h,toggle_drawer.bind("formats"),false,18)
+ var summary="Entrées fermées" if state.locked else count
+ var x=395 if compact else 542
+ var y=12 if compact else 149
+ var width=498 if compact else 604
+ var manage_width=154 if compact else 190
+ btn("Profil",12 if compact else 350,12 if compact else 28,110 if compact else 150,78 if compact else 54,toggle_drawer.bind("career"),false,21)
+ if host:
+  btn("Gérer\n"+summary,x,y,manage_width,78,toggle_drawer.bind("manage"),false,17 if compact else 20)
+  x+=manage_width+10
+  width-=manage_width+10
+ var label="Mode de jeu" if host else summary
+ var action=open_mode_choice if host else toggle_drawer.bind("formats")
+ enamel(btn(label+"\n"+mode_caption(),x,y,width,78,action,false,20 if compact else 23),"azure")
 
 func cycle_delay():
  var values=[-1,0,15,30]
@@ -2228,41 +2257,97 @@ func configure(buy,first,locked):
 func change_rule(key,value):
  var data={"a":"settings","buy":state.buy,"first":state.first,"locked":state.locked}
  data[key]=value
- if key=="mode":
-  data.levelMs=120000 if value=="Turbo" else (60000 if value=="Hyper Turbo" else 240000)
-  data.buy=50000 if value=="Deep Stack" else 20000
-  if value in ["Heads-up","Sit & Go"]: data.late=0
-  if value=="Freezeout":
-   data.rebuys=0
-   data.addon=false
  send(data)
 
 func next_rule(key,values):
  var current=state.get(key,state.rules.get(key))
  change_rule(key,values[(values.find(int(current))+1)%values.size()])
 
-func variant_panel():
- var x=logical.x/2-545
- var y=logical.y/2-306
- var shield=panel(0,0,logical.x,logical.y,Color("000910df"))
- shield.mouse_filter=Control.MOUSE_FILTER_STOP
- finish(panel(x,y,1090,612,INK,GOLD,24),"142948","050c18")
- txt("Variantes de Hold’em",x+22,y+9,688,70,34,GOLD,true)
- enamel(btn("Retour",x+816,y+12,255,62,toggle_drawer.bind("formats"),false,23),"slate")
- var host=state.me==state.host
+func init_mode_choice(initial=false):
+ mode_pick={"mode":state.rules.mode,"variant":state.rules.get("variant","No Limit"),"initial":initial,"back":drawer}
+ mode_sending=false
+ drawer="modes"
+
+func open_mode_choice():
+ if state.me!=state.host or state.has("g") or state.has("launchAt"):return
+ init_mode_choice()
+ lobby()
+
+func pick_rule(key,value):
+ if drawer!="modes" or mode_sending:return
+ mode_pick[key]=value
+ lobby()
+
+func mode_fits(mode):
+ if mode=="Heads-up":return state.users.size()<=2
+ if mode=="Sit & Go":return state.users.size()<=state.cap
+ return true
+
+func mode_settings():
+ var mode=mode_pick.mode
+ var data={"a":"settings","mode":mode,"variant":mode_pick.variant,"first":state.first,"buy":state.buy,"locked":state.locked,"levelMs":state.rules.levelMs}
+ # Changing the betting variant alone preserves custom stacks and blind levels.
+ if mode!=state.rules.mode:
+  data.levelMs=120000 if mode=="Turbo" else (60000 if mode=="Hyper Turbo" else 240000)
+  data.buy=50000 if mode=="Deep Stack" else 20000
+  if mode in ["Heads-up","Sit & Go"]: data.late=0
+  if mode=="Freezeout":
+   data.rebuys=0
+   data.addon=false
+ return data
+
+func confirm_mode():
+ if drawer!="modes" or mode_sending or state.me!=state.host or state.has("g") or state.has("launchAt"):return
+ if not mode_fits(mode_pick.mode):return
+ var data=mode_settings()
+ if data.mode==state.rules.mode and data.variant==state.rules.get("variant","No Limit"):
+  drawer=""
+ else:
+  mode_sending=send(data)
+  if not mode_sending:
+   toast("Connexion interrompue. Réessaie après la reconnexion.")
+   return
+ lobby()
+
+func mode_panel():
+ var x=logical.x/2-568
+ var y=logical.y/2-316
+ var data=mode_settings()
+ finish(panel(x,y,1136,632,INK,GOLD,26),"132a48","040c18")
+ txt("Choisis ton mode de jeu",x+30,y+9,810,66,38,GOLD,true).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+ if mode_pick.initial:
+  txt("HÔTE   ·   "+code,x+846,y+12,261,60,24,MINT)
+ else:
+  var cancel=btn("Annuler",x+890,y+14,215,58,toggle_tab.bind(mode_pick.back),false,23)
+  cancel.disabled=mode_sending
+ var details={
+  "Classique":"Tournoi standard","Turbo":"Blindes rapides","Hyper Turbo":"Blindes très rapides",
+  "Deep Stack":"Tapis de départ augmenté","Heads-up":"Duel à deux","Bounty":"100 points par élimination",
+  "Freezeout":"Sans recave ni add-on","Sit & Go":"Départ à %d joueurs prêts"%state.cap}
+ txt("FORMAT DU TOURNOI",x+30,y+80,300,42,21,MINT).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+ txt("%s    ·    %d jetons    ·    %d min / niveau"%[details[data.mode],data.buy,data.levelMs/60000],x+330,y+80,772,42,22,IVORY).horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+ for j in MODES.size():
+  var mode=MODES[j]
+  var b=btn(mode,x+30+272*(j%4),y+134+int(j/4)*83,260,72,pick_rule.bind("mode",mode),false,25)
+  enamel(b,"gold" if mode==data.mode else "slate")
+  b.disabled=mode_sending or not mode_fits(mode)
+ txt("VARIANTE DE HOLD’EM",x+30,y+309,850,42,21,MINT).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
  var j=0
  for key in VARIANTS:
-  var active=state.rules.get("variant","No Limit")==key
-  var top=y+91+j*91
-  var b=btn(key,x+23,top,280,78,change_rule.bind("variant",key),active,25)
-  enamel(b,"gold" if active else "slate")
-  b.disabled=not host
-  if not host:b.add_theme_color_override("font_disabled_color",GOLD if active else IVORY)
-  var description=txt(VARIANTS[key],x+330,top,725,78,22,GOLD if active else IVORY)
-  description.horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
-  description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+  var b=btn(key,x+30+j*218,y+363,205,74,pick_rule.bind("variant",key),false,23)
+  enamel(b,"azure" if key==data.variant else "slate")
+  b.disabled=mode_sending
   j+=1
- txt("Un changement annule les accords des joueurs." if host else "Seul l’hôte peut changer la variante.",x+15,y+550,1060,46,22,DIM)
+ txt(VARIANTS[data.variant],x+26,y+445,1084,64,24,IVORY)
+ var fits=mode_fits(data.mode)
+ var changed=data.mode!=state.rules.mode or data.variant!=state.rules.get("variant","No Limit")
+ var hint="Tu pourras modifier ce choix avant le départ."
+ if changed and state.users.any(func(u):return u.ready):hint="Chaque joueur devra confirmer à nouveau."
+ if not fits:hint="Trop de joueurs pour ce format."
+ txt(hint,x+30,y+524,612,78,22,DIM if fits else Color("ff947d"))
+ var confirm=btn("Validation…" if mode_sending else "Valider le mode",x+662,y+516,440,92,confirm_mode,true,28)
+ enamel(confirm,"gold")
+ confirm.disabled=mode_sending or not fits
 
 func format_panel():
  var x=logical.x/2-545
@@ -2271,19 +2356,36 @@ func format_panel():
  shield.mouse_filter=Control.MOUSE_FILTER_STOP
  panel(x,y,1090,612,INK,GOLD)
  var o=state.rules
- txt("Format et options",x+15,y+9,700,70,34,GOLD,true)
- btn("Retour",x+816,y+12,255,62,toggle_drawer.bind("manage" if state.me==state.host else ""),false,23)
- for j in MODES.size():
-  var b=btn(MODES[j],x+18+265*(j%4),y+90+int(j/4)*75,254,67,change_rule.bind("mode",MODES[j]),o.mode==MODES[j],23)
-  b.disabled=state.me!=state.host or (j==4 and state.users.size()>2)
  var host=state.me==state.host
+ if drawer=="variants":
+  txt(mode_caption(),x+15,y+9,790,70,31,GOLD,true)
+  btn("Retour",x+816,y+12,255,62,toggle_drawer.bind("formats"),false,23)
+  var j=0
+  for key in VARIANTS:
+   var top=y+92+j*88
+   var ink=GOLD if o.get("variant","No Limit")==key else IVORY
+   txt(key,x+20,top,268,80,24,ink)
+   var description=txt(VARIANTS[key],x+305,top,752,80,22,ink)
+   description.horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+   description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+   j+=1
+  txt("Seul l’hôte peut changer le mode avant le départ.",x+10,y+548,1070,40,22,DIM)
+  return
+ txt("Format et options",x+15,y+9,700,70,34,GOLD,true)
+ btn("Retour",x+816,y+12,255,62,toggle_drawer.bind("manage" if host else ""),false,23)
+ if host:
+  enamel(btn("Mode de jeu   ·   "+mode_caption()+"      ›",x+18,y+90,1050,76,open_mode_choice,false,25),"azure")
+ else:
+  enamel(btn("Choix de l’hôte   ·   "+mode_caption()+"      ›",x+18,y+90,1050,76,toggle_drawer.bind("variants"),false,25),"azure")
+ txt(VARIANTS[o.get("variant","No Limit")],x+18,y+170,1050,65,23,IVORY)
  var freeze=o.mode=="Freezeout"
  var labels=["Places par table   ·   %d"%(2 if o.mode=="Heads-up" else state.cap),"Niveaux   %d min"%(o.levelMs/60000),"Capital   %d"%state.buy,"Recaves   "+("∞" if o.rebuys<0 else str(int(o.rebuys))),"Add-on   "+("Oui" if o.addon else "Non"),"Retard   %d min"%o.late,"Feutre   "+("Libre" if o.theme<0 else FABRICS[o.theme])]
  var callbacks=[cycle_cap,next_rule.bind("levelMs",[60000,120000,240000,360000,600000]),next_rule.bind("buy",[5000,10000,20000,50000]),next_rule.bind("rebuys",[0,1,2,3,-1]),change_rule.bind("addon",not o.addon),next_rule.bind("late",[0,5,10,20]),next_rule.bind("theme",[-1,0,1,2])]
  for j in labels.size():
   var b=btn(labels[j],x+18+352*(j%3),y+250+int(j/3)*85,340,76,callbacks[j],false,22)
   b.disabled=not host or (freeze and j in [3,4]) or (j==5 and o.mode in ["Heads-up","Sit & Go"]) or (j==0 and o.mode=="Heads-up")
- enamel(btn("Variante   ·   "+o.get("variant","No Limit")+"      ›",x+370,y+420,692,76,toggle_drawer.bind("variants"),true,25),"azure")
+ var small=[10,20,30,50][int(state.first)]
+ txt("Blindes %d / %d    ·    Tour %d s    ·    Réserve %d s"%[small,2*small,state.turnMs/1000,state.bankMs/1000],x+370,y+420,692,76,23,IVORY)
  txt("Recave ou add-on = un capital de départ. Crédit à la prochaine main.",x+10,y+510,1070,43,21,DIM)
  txt("100 points par élimination" if o.mode=="Bounty" else "Modifier les règles annule les accords.",x+10,y+551,1070,42,21,GOLD)
 

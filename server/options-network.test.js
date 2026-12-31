@@ -49,9 +49,18 @@ test('Sit & Go, réaction, révélation et inscription tardive via WebSocket',as
  await wait(()=>clients.every(w=>w.s.launchAt))
  const launchAt=h.s.launchAt
  assert.ok(clients.every(w=>!w.s.g))
+ h.error=null
+ h.put({...settings,mode:'Turbo',variant:'Bomb Pot'})
+ await wait(()=>h.error)
+ assert.equal(h.s.launchAt,launchAt)
  assert.ok((await connect(code)).error)
  await wait(()=>clients.slice(0,4).every(w=>w.s.g),7000)
  assert.ok(h.s.now>=launchAt)
+ h.error=null
+ h.put({...settings,mode:'Turbo',variant:'Bomb Pot'})
+ await wait(()=>h.error)
+ assert.equal(h.s.rules.mode,'Sit & Go')
+ assert.equal(h.s.g.rule,'Pot Limit')
  const opening=clients[h.s.g.turn]
  assert.equal(opening.s.g.legal.max,70)
  opening.error=null
@@ -80,9 +89,20 @@ test('Sit & Go, réaction, révélation et inscription tardive via WebSocket',as
  await wait(()=>h.s.g.rabbit?.length===5)
  assert.equal(h.s.g.board.length,0)
  const host=await connect()
- host.put({...settings,mode:'Turbo',levelMs:120000,late:5,addon:true,variant:'Bomb Pot'})
- await wait(()=>host.s.rules.late===5)
  const guest=await connect(host.s.code)
+ guest.put({a:'ready'});host.put({a:'ready'})
+ await wait(()=>host.s.users.every(u=>u.ready))
+ guest.put({a:'start'})
+ await wait(()=>guest.error)
+ assert.ok(!host.s.launchAt&&!host.s.g)
+ host.put({...settings,mode:'Turbo',levelMs:120000,late:5,addon:true,variant:'Bomb Pot'})
+ await wait(()=>[host,guest].every(w=>w.s.rules.late===5))
+ for(const w of [host,guest]){
+  assert.equal(w.s.rules.mode,'Turbo')
+  assert.equal(w.s.rules.variant,'Bomb Pot')
+  assert.ok(w.s.users.every(u=>!u.ready))
+  assert.ok(!w.s.launchAt&&!w.s.g)
+ }
  guest.put({a:'ready'});host.put({a:'ready'})
  await wait(()=>host.s.users.every(u=>u.ready))
  host.put({a:'start'})

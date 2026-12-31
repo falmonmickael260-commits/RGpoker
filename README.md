@@ -15,7 +15,9 @@ En local, créer server/.env avec une ligne OWNER_KEY suivie du signe égal et d
 
 ## Piloter une partie
 
-Les huit formats acceptent quatre variantes supplémentaires dans **Gérer → Format → Variante**. Pot Limit, Tapis ou Fold, Bomb Pot et Mix sont disponibles en plus du No Limit par défaut. La règle active est décidée par le serveur pour chaque main.
+Dès la création du salon et à chaque revanche, l’hôte voit **Choisis ton mode de jeu**. Sélectionner un format de tournoi et une variante de Hold’em, puis **Valider le mode**. Le salon affiche le choix accepté par le serveur. Les invités peuvent consulter les règles. Seul l’hôte peut les modifier avant le départ, avec le bouton bleu **Mode de jeu**. Un changement validé remet les joueurs en attente de confirmation.
+
+Les huit formats acceptent No Limit, Pot Limit, Tapis ou Fold, Bomb Pot et Mix. Changer seulement la variante conserve le capital et les niveaux personnalisés. Le serveur fixe la règle active à chaque main.
 
 Consulter les [règles à la table](REGLES.md) pour les mises, les pots, les déconnexions et les formats.
 
@@ -25,7 +27,7 @@ Le format classique utilise par défaut des niveaux de quatre minutes. La hausse
 
 **Gérer** permet de choisir 4, 6, 8 ou 10 places par table. Si le nombre de joueurs dépasse cette limite, le serveur répartit les sièges et attend la fin de toutes les mains pour transférer les joueurs et fusionner les tables. Les tables les plus rapides peuvent donc attendre. Le classement général reste disponible dans **Tournoi**.
 
-Dans **Gérer → Format**, choisir Classique, Turbo, Hyper Turbo, Deep Stack, Heads-up, Bounty, Freezeout ou Sit & Go. Le Sit & Go démarre quand la table est pleine et tous les joueurs prêts. Le client Godot demande un compte à rebours de trois secondes avant la première distribution. Une déconnexion pendant ce délai renvoie au salon. Après la distribution, le jeu continue.
+Dans **Mode de jeu**, choisir Classique, Turbo, Hyper Turbo, Deep Stack, Heads-up, Bounty, Freezeout ou Sit & Go. Le Sit & Go démarre quand la table est pleine et tous les joueurs prêts. Le client Godot demande un compte à rebours de trois secondes avant la première distribution. Une déconnexion pendant ce délai renvoie au salon. Après la distribution, le jeu continue.
 
 Les inscriptions tardives durent 5, 10 ou 20 minutes si activées, sauf en Heads-up et Sit & Go. Les nouveaux inscrits attendent la fin des mains en cours. Les recaves et l’add-on sont facultatifs et exclus du Freezeout. Les primes Bounty sont des points virtuels.
 

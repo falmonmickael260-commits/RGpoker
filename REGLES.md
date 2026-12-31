@@ -1,6 +1,6 @@
 # RGpoker · Règles à la table
 
-Le tournoi se joue en **Texas Hold’em**, par défaut en **No Limit**, avec des jetons fictifs. L’hôte choisit le format dans **Gérer → Format** avant le départ. La couleur du tapis et le nombre de couleurs du jeu de cartes n’ont aucune influence sur les mises ou la valeur des mains.
+Le tournoi se joue en **Texas Hold’em**, par défaut en **No Limit**, avec des jetons fictifs. Seul l’hôte choisit le format et la variante avant le départ. La couleur du tapis et le nombre de couleurs du jeu de cartes n’ont aucune influence sur les mises ou la valeur des mains.
 
 ## Tournoi Classique
 
@@ -16,7 +16,7 @@ Le tournoi se joue en **Texas Hold’em**, par défaut en **No Limit**, avec des
 
 ## Variantes de jeu
 
-Dans le salon, ouvre **Gérer → Format → Variante** avant le départ. La variante s’applique à toutes les tables et peut se combiner avec chacun des huit formats de tournoi. Changer de variante remet les joueurs en attente de confirmation. Les invités peuvent consulter le choix de l’hôte en touchant le résumé du tournoi.
+À la création du salon ou lors d’une revanche, sélectionne un format et une variante sur l’écran **Choisis ton mode de jeu**, puis appuie sur **Valider le mode**. Pour changer ton choix, touche **Mode de jeu** dans le salon. Une fois le compte à rebours lancé, les règles sont verrouillées. La variante s’applique à toutes les tables et peut se combiner avec chacun des huit formats de tournoi. Changer de variante remet les joueurs en attente de confirmation. Les invités peuvent consulter le choix de l’hôte en touchant le résumé du tournoi.
 
 - **No Limit** permet de miser jusqu’à son tapis.
 - **Pot Limit** limite la hausse à la taille du pot après le suivi. Avec 10/20 et trois joueurs, le premier à parler peut relancer à 70 au total. Il suit les 20 et peut ajouter les 50 alors au pot. Le curseur et le bouton Pot respectent le plafond.

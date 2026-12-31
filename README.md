@@ -15,6 +15,8 @@ En local, créer server/.env avec une ligne OWNER_KEY suivie du signe égal et d
 
 ## Piloter une partie
 
+Consulter les [règles à la table](REGLES.md) pour les mises, les pots, les déconnexions et les formats.
+
 Dans le salon, le propriétaire ouvre **Gérer**. Le réglage initial est de 20 000 jetons avec blindes 10/20. Les options de capital sont 5 000, 10 000, 20 000 et 50 000 jetons. Les départs possibles sont 10/20, 20/40 ou 50/100. Un changement de capital ou de niveau réinitialise les accords. Le verrou bloque les nouvelles entrées et préserve le retour des invités déjà inscrits. Retirer un invité invalide sa session et ferme les entrées. Après une réouverture, toute personne ayant le code peut à nouveau demander une place.
 
 Le format classique utilise par défaut des niveaux de quatre minutes. La hausse s’applique à la main suivante. Les anciennes sauvegardes sans durée explicite gardent sept minutes. Aucun arrêt automatique après 30 minutes.
@@ -34,6 +36,8 @@ La diffusion est désactivée par défaut. Le réglage **Public** autorise toute
 Une pré-action s’annule à la rue suivante, après une pause ou à la reconnexion. Un suivi préparé exige un coût identique au moment de jouer. Le choix Parole ou fold reste valable en cas de relance.
 
 La combinaison personnelle est calculée côté serveur dès le flop et transmise uniquement à son titulaire. Lorsqu’aucune mise supplémentaire n’est possible et que plusieurs joueurs restent, le serveur retourne leurs cartes et révèle chaque rue à 1,9 seconde d’intervalle. Les deux valeurs indiquent les chances de victoire seule et d’égalité pour le pot principal. Le calcul énumère tous les tableaux possibles avec les seules cartes révélées. Avant le flop, il utilise au maximum deux tâches simultanées et omet les résultats tardifs. Les cartes brûlées et couchées restent inconnues. Ce calcul indicatif n’intervient jamais dans le tirage ni dans les gains.
+
+La table Club utilise le bleu saphir par défaut. Les anciens profils enregistrés en vert s’ouvrent aussi en bleu, en conservant l’ancienne préférence dans le fichier de configuration. Le choix Bordeaux reste actif. **Paramètres → Tapis** permet de choisir à nouveau chaque couleur. L’hôte peut imposer une couleur à tout le salon dans **Gérer → Format → Feutre**.
 
 Dans **Paramètres**, choisir la table Club ou Croupière, les cartes à deux ou quatre couleurs, le son, le volume d’ambiance, les vibrations, le tapis et le dos des cartes. Les vibrations et le plein écran dépendent de la compatibilité du navigateur. Sur un téléphone compatible, le menu du navigateur permet d’ajouter le jeu à l’écran d’accueil. Il faut une connexion réseau pour jouer. Le conteneur précompresse les fichiers Web au moment de la construction.
 
@@ -113,7 +117,7 @@ Le client recalcule la disposition lors des changements de taille. Le mode compa
 
 La table compacte affiche les mises et les tapis sous chaque pseudo. Le premier nombre est le capital restant, le second la mise de la rue. Chat et Tournoi ouvrent des panneaux refermables avec le même bouton. Les commandes restent en bas. Le raccourci Tapis sélectionne le montant et la relance se confirme séparément.
 
-Depuis la racine, lancer `python tests/responsive.py` avec le serveur local actif, Chromium et Playwright Python. Le test ouvre un salon avec neuf autres clients, change les dimensions pendant la main puis actionne la relance tactile. Il écrit les captures dans /tmp/royale-*.png. Les essais dans Chromium ne remplacent pas une validation sur appareil physique.
+Depuis la racine, lancer `python tests/responsive.py` avec le serveur local actif, Chromium, Pillow et Playwright Python. Le test ouvre un salon avec neuf autres clients, vérifie le tapis bleu sur cinq formats pendant la main puis actionne la relance tactile. Il écrit les captures dans /tmp/royale-*.png. Les essais dans Chromium ne remplacent pas une validation sur appareil physique.
 
 
 ## Contrôles avant toute livraison

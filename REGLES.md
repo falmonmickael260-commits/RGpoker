@@ -1,0 +1,46 @@
+# RGpoker · Règles à la table
+
+Le tournoi se joue en **Texas Hold’em No Limit**, avec des jetons fictifs. L’hôte choisit le format dans **Gérer → Format** avant le départ. La couleur du tapis et le nombre de couleurs du jeu de cartes n’ont aucune influence sur les mises ou la valeur des mains.
+
+## Tournoi Classique
+
+| Réglage initial | Valeur |
+|---|---|
+| Capital par joueur | 20 000 jetons |
+| Blindes | 10/20, puis 20/40, 30/60, 50/100… |
+| Durée d’un niveau | 4 minutes, nouveau montant à la main suivante |
+| Réflexion | 30 secondes par tour |
+| Réserve de temps | 30 secondes par joueur, activation manuelle |
+| Recaves, add-on et inscriptions tardives | Désactivés par défaut |
+
+## Déroulement d’une main
+
+Chaque joueur reçoit deux cartes privées. Il y a un tour de mises avant le flop, puis un après chacune des trois étapes du tableau. Le flop révèle trois cartes, le turn une quatrième et la river la dernière.
+
+Avant le flop, la parole commence après la grosse blinde. Après le flop, elle commence à gauche du bouton parmi les joueurs pouvant agir. En duel, le bouton paie la petite blinde et agit en premier avant le flop. L’autre joueur agit en premier après le flop.
+
+- **Parole** permet de rester dans la main sans ajouter de jetons si aucune mise ne reste à suivre.
+- **Suivre** engage la différence à payer, dans la limite du tapis disponible.
+- **Se coucher** abandonne la main. Les jetons déjà misés restent dans le pot.
+- **Miser ou relancer** engage le total affiché pour ce tour de mises. Les raccourcis et le curseur règlent ce total. Il faut le confirmer. Si tu as déjà misé 20 et que tu relances à 60, tu ajoutes 40 jetons.
+- **Tapis** engage tous tes jetons disponibles après confirmation. Si la dernière relance complète a augmenté le prix de 40, la suivante doit ajouter au moins 40, sauf tapis. Un tapis plus court ne rouvre pas à lui seul la relance pour un joueur qui vient d’agir. Plusieurs hausses cumulées peuvent atteindre le seuil.
+
+## Attribution du pot
+
+Si tous tes adversaires se couchent, tu gagnes sans devoir montrer tes cartes. À l’abattage, la meilleure combinaison de cinq cartes parmi les sept disponibles l’emporte. Tu peux utiliser zéro, une ou deux cartes privées.
+
+De la plus forte à la plus faible, les mains sont la quinte flush royale, la quinte flush, le carré, le full, la couleur, la quinte, le brelan, la double paire, la paire et la carte haute. Les couleurs ne départagent jamais une égalité.
+
+Un joueur à tapis peut gagner les pots couverts par sa contribution. Les mises supplémentaires des autres joueurs alimentent des pots secondaires. La part non suivie est remboursée. Chaque pot se partage entre ses gagnants à égalité. Les jetons indivisibles vont aux gagnants dans l’ordre du jeu en partant de la gauche du bouton.
+
+## Déconnexion et pause
+
+Ton chronomètre continue en cas de coupure. À l’expiration, le serveur fait parole si possible, sinon il couche ta main. Si tu es déjà à tapis, tes cartes restent en jeu. Tu conserves ta place jusqu’à élimination. Reviens avec le même navigateur et le code du salon, en conservant les données de session.
+
+Seul l’hôte peut mettre le tournoi en pause. Sa déconnexion pendant une pause manuelle entraîne la reprise. Avant la toute première distribution, une déconnexion pendant le compte à rebours ramène le groupe au salon.
+
+## Options de tournoi
+
+Turbo et Hyper Turbo raccourcissent les niveaux. Deep Stack augmente le capital initial. Heads-up limite le salon à deux joueurs. Le Sit & Go démarre quand la table est pleine et tous les participants prêts. Bounty attribue des points virtuels pour les éliminations. Freezeout interdit les recaves et l’add-on.
+
+Si l’hôte les autorise, la recave permet de revenir après avoir perdu son tapis et l’add-on permet de compléter une fois un tapis encore positif. Chaque apport vaut un capital de départ. Le dernier joueur en possession de jetons remporte le tournoi.

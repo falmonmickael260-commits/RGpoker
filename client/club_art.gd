@@ -3,6 +3,7 @@ extends Control
 var design="spark"
 var ink=Color("f1ce85")
 var clock=0.0
+var progress=1.0
 var animate=false
 
 func _process(delta):
@@ -21,6 +22,8 @@ func diamond(c,r):
 func _draw():
  var c=size/2
  match design:
+  "ring":
+   draw_arc(c,c.x-2,-PI/2,-PI/2+TAU*progress,72,ink,4,true)
   "motif":
    for side in [-1,1]:
     var point=c+Vector2(side*17,0)

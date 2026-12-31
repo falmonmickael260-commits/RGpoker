@@ -1,4 +1,5 @@
 import os
+from PIL import Image
 from playwright.sync_api import sync_playwright
 import time,json
 with sync_playwright() as pw:
@@ -25,8 +26,8 @@ with sync_playwright() as pw:
   ws.on_message(send);remote.on_message(receive)
  p.route_web_socket('**/*',route)
  p.goto('http://127.0.0.1:8080')
- def until(fn):
-  end=time.time()+32
+ def until(fn,seconds=32):
+  end=time.time()+seconds
   while not fn():
    p.wait_for_timeout(120)
    assert time.time()<end
@@ -36,7 +37,17 @@ with sync_playwright() as pw:
  def shot(n):
   p.wait_for_timeout(850)
   p.screenshot(path='/tmp/royale-'+n+'.png')
- p.wait_for_timeout(6800)
+ def check_felt(w,h):
+  # Preflop, the center of the cloth is clear of seats and board cards.
+  with Image.open('/tmp/royale-'+str(w)+'.png') as capture:
+   assert capture.size==(w,h)
+   x=.38 if w>=1150 else .5
+   sample=capture.crop((int((x-.125)*w),int(.42*h),int((x+.125)*w),int(.48*h)))
+   colors=sample.convert('RGB')
+   pixels=[colors.getpixel((x,y)) for x in range(colors.width) for y in range(colors.height)]
+   blue=sum(b>g+18 and b>r+18 for r,g,b in pixels)
+   assert blue>len(pixels)*.5, (w,h,blue,len(pixels))
+ p.wait_for_timeout(10500)
  shot('menu')
  tap(620,136)
  p.wait_for_timeout(800)
@@ -84,10 +95,12 @@ with sync_playwright() as pw:
  for w,h in [(667,375),(1024,768),(1280,720),(390,844),(844,390)]:
   p.set_viewport_size({'width':w,'height':h})
   shot(str(w))
+  check_felt(w,h)
  tap(614,332)
  shot('raise')
  tap(746,352)
- until(lambda:states[-1]['g']['phase'] in ['pause','end'])
+ # Nine simulated callers share the browser's software renderer. Allow time for all responses.
+ until(lambda:states[-1]['g']['phase'] in ['pause','end'],seconds=75)
  assert {len(s['g']['board']) for s in states if s.get('g',{}).get('phase')=='runout'}=={0,3,4}
  assert sum(q['stack'] for q in states[-1]['g']['ps'])==200000
  p.wait_for_timeout(1200)

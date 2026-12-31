@@ -104,6 +104,14 @@ godot --headless --export-release Web
 
 ## Vérification et limites
 
+Le test de distribution et de mise s’exécute depuis la racine avec Godot 4.4.1.
+
+```sh
+godot --headless --fixed-fps 30 --path client --script ../tests/table_motion.gd
+```
+
+Le client anime la donne en deux tours à partir du premier siège encore en jeu à gauche du bouton. Les dos restent visibles jusqu’au retournement des seules cartes que le serveur communique à ce client. Un rafraîchissement reprend les mouvements en cours et une reconnexion présente directement l’état reçu. Les piles représentent différentes valeurs de jetons, avec une hauteur et un nombre de piles limités pour préserver la lisibilité. Le montant écrit indique toujours la valeur exacte. Le mode graphique faible affiche immédiatement les cartes et les mises.
+
 `npm test` dans server couvre notamment les catégories, kickers, égalités, relances courtes cumulées, remboursements, pots multiples, éliminations, délais, duel, niveaux et conservation. Il teste également quatre heures d’horloge virtuelle avec restaurations, les réglages de l’hôte et le calcul des équités. Il simule 20 tournois pour chaque taille et lance un serveur temporaire sur le port 18977 avec dix clients et un redémarrage. Le script soak.js maintient dix connexions pendant 125 secondes. Le script restart.cjs redémarre volontairement un conteneur Docker de test nommé royale-qa, port local 18082, avec un volume. Ne jamais le lancer sur la production.
 
 Les scripts tests/recover.py et tests/duel.py utilisent Python, Playwright et Chromium installé dans /usr/bin/chromium, avec le serveur local sur 8080. Le premier coupe silencieusement les messages puis recharge la page. Le second pilote un duel à tapis contre un client automatisé. Les durées et clics dépendent de la vitesse de rendu. Une égalité peut imposer une deuxième main.
@@ -113,9 +121,9 @@ Version jouable en validation. Les personnages sont des illustrations en buste a
 
 ## Écrans et commandes tactiles
 
-Le client recalcule la disposition lors des changements de taille. Le mode compact s’active sur mobile, en portrait, en dessous de 1 150 pixels de largeur ou de 615 pixels de hauteur, ainsi que sur les écrans plus carrés. Sur le Web les seuils utilisent les pixels CSS. Le jeu reste en paysage et pivote lorsque le navigateur est en portrait. Tourner le téléphone pour jouer.
+Le client recalcule la disposition lors des changements de taille. Le mode compact s’active sur mobile, en portrait, en dessous de 1 150 pixels de largeur ou de 615 pixels de hauteur, ainsi que sur les écrans plus carrés. Sur le Web les seuils utilisent les pixels CSS. Sur un téléphone tenu verticalement, la partie utilise une table verticale. Certains menus utilisent le paysage.
 
-La table compacte affiche les mises et les tapis sous chaque pseudo. Le premier nombre est le capital restant, le second la mise de la rue. Chat et Tournoi ouvrent des panneaux refermables avec le même bouton. Les commandes restent en bas. Le raccourci Tapis sélectionne le montant et la relance se confirme séparément.
+Sur la table Club, le montant doré sous le pseudo est le capital restant. Une pile et un montant sur le tapis indiquent la mise du tour en cours. Chat et Tournoi ouvrent des panneaux refermables avec le même bouton. Les commandes restent en bas. Le raccourci Tapis sélectionne le montant et la relance se confirme séparément.
 
 Depuis la racine, lancer `python tests/responsive.py` avec le serveur local actif, Chromium, Pillow et Playwright Python. Le test ouvre un salon avec neuf autres clients, vérifie le tapis bleu sur cinq formats pendant la main puis actionne la relance tactile. Il écrit les captures dans /tmp/royale-*.png. Les essais dans Chromium ne remplacent pas une validation sur appareil physique.
 

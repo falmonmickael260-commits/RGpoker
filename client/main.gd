@@ -98,6 +98,8 @@ var web_input_kind = ""
 var owner_draft = ""
 
 var last_chat = ""
+var motion=preload("res://table_motion.gd").new()
+var restoring=false
 var old_hand = -1
 var old_board = 0
 var old_result = false
@@ -183,11 +185,12 @@ func nickname_changed(value:String):
  nick=next
  save_profile()
 
-func fx(k):
+func fx(k,pitch=1.0,volume=null):
  if not sound: return
  var player = AudioStreamPlayer.new()
  add_child(player)
- player.volume_db=-9 if k==4 else -4
+ player.pitch_scale=pitch
+ player.volume_db=volume if volume!=null else (-9 if k==4 else -4)
  player.stream = SOUNDS[k]
  player.finished.connect(player.queue_free)
  player.play()
@@ -830,6 +833,8 @@ func save_session():
  save()
 
 func home():
+ motion.clear()
+ restoring=false
  drawer=""
  send({"a":"leave"})
  ws.close()
@@ -853,7 +858,9 @@ func duration(ms):
  var sec=maxi(0,ceili(ms/1000.0))
  return "%02d:%02d" %[sec/60,sec%60]
 
-func _process(_delta):
+func _process(delta):
+ motion.advance(delta)
+ if view=="table":motion.play_cues(fx)
  var now=Time.get_ticks_msec()
  var wakeup=last_poll>0 and now-last_poll>2000
  last_poll=now
@@ -861,6 +868,7 @@ func _process(_delta):
  # Drain queued traffic before deciding a connection is dead. Mobile browsers
  # suspend Godot's frame loop when the display locks or the app is backgrounded.
  if wakeup:
+  motion.clear()
   planned={}
   last_packet=maxi(last_packet,now-CONNECTION_TIMEOUT+5000)
   ping_pending=false
@@ -924,6 +932,7 @@ func _process(_delta):
     save_session()
     continue
    if not msg.has("users"): continue
+   if msg.has("g") and (authenticating or wakeup):restoring=true
    var was_authenticating=authenticating
    authenticating=false
    request_sent=false
@@ -1193,7 +1202,7 @@ func fly(p,origin,delay=0.0):
  tw.tween_property(p,"modulate:a",1,.05)
  tw.tween_property(p,"position",target,.29).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
-func card(c,x,y,w,lit,delay=-1.0,origin=Vector2(571,207)):
+func card(c,x,y,w,lit):
  var h=w*1.41
  var p=panel(x,y,w,h,Color("fffefb") if c else [Color("662132"),Color("142f60"),Color("14624d")][backs],GOLD if lit or not c else IVORY,6)
  p.pivot_offset=Vector2(w*.5,h*.5)
@@ -1209,10 +1218,6 @@ func card(c,x,y,w,lit,delay=-1.0,origin=Vector2(571,207)):
   shade.shadow_offset=Vector2(1,3)
   shade.shadow_size=3
   p.add_theme_stylebox_override("panel",shade)
- if c and delay>=0 and quality==2:
-  p.pivot_offset=Vector2(w/2,h/2)
-  p.scale.x=.08
-  p.create_tween().tween_property(p,"scale:x",1,.18).set_delay(delay+.18)
  if lit:
   var s=p.get_theme_stylebox("panel").duplicate()
   s.shadow_color=GOLD
@@ -1238,14 +1243,15 @@ func card(c,x,y,w,lit,delay=-1.0,origin=Vector2(571,207)):
    pip.add_theme_constant_override("shadow_offset_y",2)
  else:
   if quality: ornament("backs",0,0,w,h,Color("ffe7b57b"),p)
-  txt("♠",0,0,w,h,int(.67*w),GOLD,false,p).add_theme_font_override("font",SANS)
- if delay>=0: fly(p,origin,delay)
+  txt("♠",0,0,w,h,int(.52*w),GOLD,false,p).add_theme_font_override("font",SANS)
  return p
 
-func chip(x,y,amount=10):
+func chip(x,y,amount=10,columns=1):
  var p=put(CHIPS.new(),x,y,25,25)
  p.amount=amount
- p.tint=Color("222432") if amount>=5000 else (Color("1960ce") if amount>=1000 else (Color("14815f") if amount>=100 else Color("c31c36")))
+ p.columns=columns
+ p.detail=quality>0
+ p.pivot_offset=p.size*.5
  return p
 
 func page_shift(delta):
@@ -1302,6 +1308,9 @@ func table_view():
   drawer=""
   buzz(80)
   fx(4)
+ motion.observe(g,previous,old_board,fresh,restoring,quality)
+ var silent=restoring
+ restoring=false
  if fresh: show_index=0
  if fresh:
   old_board=0
@@ -1310,9 +1319,10 @@ func table_view():
  old_id=g.id
  old_hand=g.hand
  old_result=not g.result.is_empty()
- if reveal: fx(2)
- elif fresh or old_board<g.board.size(): fx(0)
- elif changed: fx(1)
+ if not silent:
+  if reveal: fx(2)
+  elif not quality and (fresh or old_board<g.board.size()):fx(0)
+  elif not quality and changed:fx(1)
  if upright:
   portrait_table(g,changed,reveal)
   return
@@ -1352,7 +1362,7 @@ func table_view():
   txt(g.ps[r.i].name+"   +%d   ·   "%r.amount+r.name,347,357,500,54,20,GOLD)
  for j in 5:
   var x=413+j*75
-  if j<g.board.size(): card(g.board[j],x,425,65,g.board[j] in lit,(j-old_board)*.13 if j>=old_board else -1)
+  if j<g.board.size(): studio_board(g,j,x,425,65,lit)
   else: panel(x,425,65,92,Color("00181548"),Color("c6bea866"))
  old_board=g.board.size()
  var slots=[[600,554],[345,541],[133,443],[124,237],[314,88],[862,88],[1065,237],[1060,443],[853,541],[600,88]]
@@ -1373,6 +1383,34 @@ func table_view():
   tw.tween_interval(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
   tw.tween_callback(final_view)
 
+func studio_deck():
+ if upright:return Vector2(925,1223)
+ return Vector2(824,236) if compact else Vector2(896,377)
+
+func studio_pot():
+ if upright:return Vector2(275,1225)
+ return Vector2(356,238) if compact else Vector2(429,379)
+
+func studio_board(g,j,x,y,w,lit):
+ var face=card(g.board[j],x,y,w,g.board[j] in lit)
+ motion.animate_card(self,face,g.board[j],studio_deck(),41 if upright else 32,motion.board.get(j))
+
+func studio_chips(p,seat,bet):
+ var pot=ui.get_transform().affine_inverse()*studio_pot() if upright else studio_pot()
+ var arriving=null
+ for event in motion.flights:
+  if event.i!=p.i:continue
+  match event.kind:
+   "pay":motion.slide_chips(self,event,pot,seat,1.3,1.0)
+   "sweep":motion.slide_chips(self,event,bet,pot,1.0,1.3)
+   "push":
+    arriving=event
+    motion.slide_chips(self,event,seat,bet,1.0,1.0)
+ if p.bet and not compact:
+  var pile=chip(bet.x-12.5,bet.y-12.5,p.bet)
+  if arriving:
+   motion.play(pile,arriving.start,arriving.end-arriving.start,func(t):pile.modulate.a=smoothstep(.82,1.0,t))
+
 func seat(g,p,x,y,mine,changed,reveal,lit):
  var active=g.turn==p.i and not g.has("paused")
  var winner=g.result.any(func(r): return r.i==p.i)
@@ -1387,23 +1425,14 @@ func seat(g,p,x,y,mine,changed,reveal,lit):
    var tw=portrait.create_tween()
    tw.tween_property(portrait,"rotation",-.09 if winner else .06,.18)
    tw.tween_property(portrait,"rotation",0,.23)
-  if previous[p.i].bet>p.bet:
-   var moving=chip(586,376)
-   fly(moving,Vector2(x,y+100))
-   var fade=moving.create_tween()
-   fade.tween_interval(.36)
-   fade.tween_property(moving,"modulate:a",0,.12)
   if previous[p.i].status!=p.status and p.status=="Tapis": toast(p.name+"   ♦   TAPIS")
   if not previous[p.i].place and p.place>1: toast(p.name+" termine en position "+str(int(p.place)))
- if winner and reveal:
-  var payout=chip(x,y+100)
-  fly(payout,Vector2(580,380),.4)
  var cw=51 if mine else 36
  if p.initial and (not p.fold or mine):
   for j in 2:
    var c=p.cards[j] if p.cards else ""
-   var delay=(p.i+j*g.ps.size())*.045 if fresh else (p.i*.09 if reveal and c and not mine else -1)
-   card(c,x+3+j*(cw+2),y+105-cw*1.35,cw,c in lit,delay)
+   var face_card=card(c,x+3+j*(cw+2),y+105-cw*1.35,cw,c in lit)
+   motion.pocket(self,face_card,c,studio_deck(),32,p.i,j)
  elif changed and previous and not previous[p.i].fold and quality:
   var back=card("",x+10,y+65,33,false)
   var tw=back.create_tween()
@@ -1423,9 +1452,7 @@ func seat(g,p,x,y,mine,changed,reveal,lit):
   action_time=txt("",x-101,y+160,78,27,17,GOLD)
   status="À jouer" if on else "Hors ligne"
  txt(status,x-27 if active else x-103,y+160,132 if active else 206,27,16,GOLD if active or winner or status=="Tapis" else DIM)
- if p.bet:
-  var ch=chip(x-105,y+86,p.bet)
-  if changed: fly(ch,Vector2(x-40,y+58))
+ studio_chips(p,Vector2(x,y+100),Vector2(x-93,y+98))
 
 func move(a,n=0):
  if not state.has("g"): return
@@ -1699,9 +1726,11 @@ func portrait_table(g,changed,reveal):
    ui=root_ui
   previous=g.ps.duplicate(true)
   panel(22,1190,1156,316,Color("07241fee"),GOLD,20)
+  motion.draw_deck(self,studio_deck(),41)
+  if total:chip(studio_pot().x-12,studio_pot().y-12,total,3).scale=Vector2.ONE*1.65
   txt("Pot   %d"%total if not g.result else g.result[0].name,28,1192,1144,66,42,GOLD,true)
   for j in 5:
-   if j<g.board.size(): card(g.board[j],141+j*187,1264,162,g.board[j] in lit,(j-old_board)*.12 if j>=old_board else -1)
+   if j<g.board.size(): studio_board(g,j,141+j*187,1264,162,lit)
    else: panel(141+j*187,1264,162,228,Color("0c3b32"),Color("a58a55"))
   old_board=g.board.size()
  finish(panel(0,1758,1200,522,INK,Color.TRANSPARENT,0),"111c32","05090f")
@@ -1803,7 +1832,7 @@ func compact_table(g,changed,reveal):
  txt("Pot   %d"%total if not g.result else g.result[0].name,330,218,540,47,30,GOLD,true)
  for j in 5:
   var x=386+j*88
-  if j<g.board.size(): card(g.board[j],x,270,78,g.board[j] in lit,(j-old_board)*.13 if j>=old_board else -1)
+  if j<g.board.size(): studio_board(g,j,x,270,78,lit)
   else: panel(x,270,78,110,Color("00181548"),Color("c6bea866"))
  if g.pots.size()>1 and g.ps.any(func(q):return not q.stack and q.total):
   txt(" + ".join(g.pots.map(func(v):return str(int(v)))),298,380,602,34,21)
@@ -1855,13 +1884,10 @@ func compact_seat(g,p,x,y,mine,reveal,lit):
   var cw=47 if mine else (35 if p.cards else 20)
   for j in 2:
    var c=p.cards[j] if p.cards else ""
-   var delay=(p.i+j*g.ps.size())*.04 if fresh else (p.i*.08 if reveal and c and not mine else -1)
-   card(c,(left+236 if mine else left+4)+j*(cw+2),y+102-cw*1.41,cw,c in lit,delay)
- if winner and reveal: fly(chip(left+60,y+70),Vector2(586,245))
- if p.bet and not fresh and previous and previous[p.i].bet!=p.bet:
-  var moving=chip(583,218)
-  fly(moving,Vector2(x,y+40))
-  moving.create_tween().tween_property(moving,"modulate:a",0,.25).set_delay(.35)
+   var face_card=card(c,(left+236 if mine else left+4)+j*(cw+2),y+102-cw*1.41,cw,c in lit)
+   var source=ui.get_transform().affine_inverse()*studio_deck() if upright else studio_deck()
+   motion.pocket(self,face_card,c,source,41/ui.scale.x if upright else 32,p.i,j)
+ studio_chips(p,Vector2(left+60,y+70),Vector2(x,y+40))
 
 func compact_controls(g,total,changed):
  var l=g.legal
@@ -2119,10 +2145,8 @@ func equity_message(g):
 func table_extras(g,total):
  var mid=600
  var small=compact
- if total>0:
-  var pos=Vector2(365,237) if small else Vector2(456,365)
-  for j in mini(3,1+int(total/500)):
-   chip(pos.x-23*j,pos.y,total/(j+1))
+ motion.draw_deck(self,studio_deck(),32)
+ if total>0:chip(studio_pot().x-12,studio_pot().y-12,total,3)
  var label=""
  if g.phase=="play" and g.get("current"):
   label="Ma main   ·   "+g.current.name

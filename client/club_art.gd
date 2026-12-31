@@ -87,11 +87,16 @@ func _draw():
     diamond(pos,2.4+3.0*abs(cos(i+u*5)))
    if u>=1: queue_free()
   "backs":
-   for i in range(-4,5):
-    var dx=size.x*.13*i
-    for side in [-1,1]:
-     var start=Vector2(c.x+dx,c.y)
-     var span=minf(c.x*.78-abs(dx),c.y*.5)
-     var end=Vector2(span,span*side)
-     line(start-end,start+end,.7)
-   draw_rect(Rect2(Vector2(2,2),size-Vector2(4,4)),ink,false,.8,true)
+   # Etched lozenges and a solid centre under the spade.
+   var padding=size.x*.085
+   var rect=Rect2(Vector2.ONE*padding,size-Vector2.ONE*padding*2)
+   draw_rect(rect,Color("f9cd84"),false,maxf(.7,size.x*.024),true)
+   var dx=rect.size.x/8.0
+   var dy=rect.size.y/10.0
+   for i in range(-3,4):
+    for j in range(-4,5):
+     if abs(i)+abs(j)<3:continue
+     var dot=c+Vector2(i*dx,j*dy)
+     diamond(dot,dx*.42 if (i+j)%2==0 else dx*.21)
+   var sigil=PackedVector2Array([c-Vector2(0,size.y*.262),c+Vector2(size.x*.322,0),c+Vector2(0,size.y*.262),c-Vector2(size.x*.322,0),c-Vector2(0,size.y*.262)])
+   draw_polyline(sigil,Color("edc57c"),maxf(.65,size.x*.022),true)

@@ -14,7 +14,9 @@ var compact=false
 var vertical=false
 const PORTRAIT=[[600,1410],[233,1206],[233,1011],[233,420],[233,235],[600,92],[967,235],[967,420],[967,1011],[967,1206]]
 const TALL_ORDER=[[],[],[0,5],[0,4,6],[0,2,5,8],[0,2,4,6,8],[0,2,3,5,7,8],[0,1,3,4,6,7,9],[0,1,2,3,5,7,8,9],[0,1,2,3,4,6,7,8,9],[0,1,2,3,4,5,6,7,8,9]]
-var origin:Vector2
+var deck_center:Vector2
+var pot_center:Vector2
+var deck_width:float
 var reveal=false
 var total=0
 
@@ -52,7 +54,6 @@ func render(client,g,show):
   $Cloth.position=Vector2(0,size.y)
   $Cloth.rotation=-PI/2
  reveal=show
- origin=Vector2(600,size.y*.32)
  var felt=app.state.rules.theme
  if felt<0:felt=app.theme_id
  $Cloth.material.set_shader_parameter("tint",[Color("00915e"),Color("1469ce"),Color("be3557")][felt])
@@ -63,7 +64,6 @@ func render(client,g,show):
   var board=app.put(Control.new(),600,742,1,1)
   board.scale=Vector2.ONE*1.77
   app.ui=board
-  origin=Vector2(0,-140)
   draw_board()
   app.ui=self
  else:draw_board()
@@ -79,7 +79,6 @@ func render(client,g,show):
    var group=app.put(Control.new(),center.x,center.y,1,1)
    group.scale=Vector2.ONE*(2.53 if j==0 else 1.77)
    app.ui=group
-   origin=(Vector2(600,694)-center)/group.scale
    draw_seat(g.ps[i],slot,j==0)
    app.ui=self
   else:draw_seat(g.ps[i],ORDER[g.ps.size()][j],j==0)
@@ -100,15 +99,28 @@ func draw_board():
  var summits=["Quinte flush royale","Quinte flush","Carré","Full"]
  var special=g.result and title in summits
  var mid=0 if vertical else 600
- var badge=plate(mid-126,pot_y,252,38,Color("032018e8"),GOLD if special else Color("64836f"),19,special)
+ var badge=plate(mid-102,pot_y,204,38,Color("032018e8"),GOLD if special else Color("64836f"),19,special)
  app.finish(badge,"183654","07162b")
- text(title,mid-122,pot_y,244,38,19 if title.length()>14 else 23,GOLD if g.result else LIGHT,true)
+ var caption=text(title,mid-99,pot_y,198,38,23,GOLD if g.result else LIGHT,true)
+ fit_text(caption)
  if special and reveal and app.quality:
   app.ornament("burst",mid-235,pot_y-76,470,180)
+ var local_pot=Vector2(mid-157,pot_y+20)
+ var source=Vector2(mid+148,pot_y+16)
+ var pack_width=32 if compact else 40
+ var factor=app.ui.scale.x
+ pot_center=to_table(local_pot)
+ deck_center=to_table(source)
+ deck_width=pack_width*factor
+ app.motion.draw_deck(app,source,pack_width)
  if total:
-  for j in mini(3,1+int(total/500)):
-   var coin=app.chip(mid-160-22*j,pot_y+7,total/(j+1))
-   coin.scale=Vector2.ONE*1.14
+  var pile=app.chip(local_pot.x-12.5,local_pot.y-12.5,total,3)
+  pile.scale=Vector2.ONE*(1.38 if compact else 1.57)
+  if app.motion.collecting_until>app.motion.now:
+   var target=pile.scale
+   app.motion.play(pile,app.motion.collecting_until-.14,.24,func(t):
+    pile.scale=target*(.8+.2*t+.12*sin(PI*t))
+   )
  var combo="Préflop"
  if g.pots.size()>1 and g.ps.any(func(q):return not q.stack and q.total):
   combo=" + ".join(g.pots.map(func(v):return str(int(v))))
@@ -127,8 +139,9 @@ func draw_board():
   if j<g.board.size():
    var won=g.board[j] in lit
    var offset=4 if compact and not vertical else 0
-   var face=app.card(g.board[j],x,row_y+offset-(6 if won else 0),w,won,(j-app.old_board)*.13 if j>=app.old_board else -1,origin)
+   var face=app.card(g.board[j],x,row_y+offset-(6 if won else 0),w,won)
    if offset:face.scale.y=1.09
+   app.motion.animate_card(app,face,g.board[j],source,pack_width,app.motion.board.get(j))
    if g.result and lit and not won:face.modulate=Color(.74,.82,.78)
   elif g.board:
    app.panel(x,row_y,w,w*(1.53 if compact and not vertical else 1.41),Color("05102773"),Color("b0d6ff66"),9)
@@ -216,19 +229,13 @@ func draw_seat(p,slot,mine):
    if not c and not mine:
     left=x-120+j*16
     top+=1
-   var delay=(p.i+j*g.ps.size())*.037 if app.fresh else (.075*j if reveal and c and not mine else -1)
-   var card=app.card(c,left,top,cw,c in lit,delay,origin)
+   var card=app.card(c,left,top,cw,c in lit)
    if not mine and not c:card.rotation_degrees=-13 if j==0 else 11
    if mine:
     card.rotation_degrees=-3.5 if j==0 else 3.5
     if compact and not vertical:card.scale.y=1.06
    if p.fold:card.modulate=Color("858880")
- elif prev and not prev.fold and app.quality:
-  var folded=app.card("",x-86,y,30,false)
-  var muck=folded.create_tween().set_parallel()
-  muck.tween_property(folded,"position",origin,.36)
-  muck.tween_property(folded,"modulate:a",0,.36)
-  muck.chain().tween_callback(folded.queue_free)
+   else:app.motion.pocket(app,card,c,local_point(deck_center),deck_width/app.ui.scale.x,p.i,j)
  if g.d==p.i or g.sbSeat==p.i or g.bbSeat==p.i:
   var role="D" if g.d==p.i else ("PB" if g.sbSeat==p.i else "GB")
   var color=GOLD if role=="D" else (Color("a8dcff") if role=="PB" else Color("f89977"))
@@ -236,20 +243,68 @@ func draw_seat(p,slot,mine):
   plate(dx-3,y-42,31,31,color,LIGHT,16)
   text(role,dx-3,y-42,31,31,15,BLACK,true)
  if p.bet:
-  var half=41 if inner_bet else 55
+  var half=half_width(inner_bet)
   var left_edge=bet.x-half
   plate(left_edge,bet.y-15,2*half,30,Color("05152cde"),Color("3f6791"),15)
   var value=text(number(p.bet),left_edge+27,bet.y-15,2*half-30,30,17,LIGHT,true)
-  while value.get_theme_font("font").get_string_size(value.text,HORIZONTAL_ALIGNMENT_LEFT,-1,value.get_theme_font_size("font_size")).x>value.size.x and value.get_theme_font_size("font_size")>10:
-   value.add_theme_font_size_override("font_size",value.get_theme_font_size("font_size")-1)
-  var chips=app.chip(left_edge+2,bet.y-11,p.bet)
-  if app.fresh or prev and p.bet!=prev.bet:app.fly(chips,Vector2(x,y))
- elif prev and prev.bet and app.quality:
-  var chips=app.chip(origin.x-15,origin.y,prev.bet)
-  app.fly(chips,bet)
-  chips.create_tween().tween_property(chips,"modulate:a",0,.16).set_delay(.3)
- if winner and reveal and app.quality:
-  for j in 3:
-   var payout=app.chip(x-80+j*20,y-12,500)
-   app.fly(payout,origin-Vector2(40,0),.24+.09*j)
-   payout.create_tween().tween_property(payout,"modulate:a",0,.3).set_delay(.9)
+  fit_text(value)
+ var anchor=bet-Vector2(half_width(inner_bet)-14,0)
+ var arriving=null
+ for event in app.motion.flights:
+  if event.i!=p.i:continue
+  match event.kind:
+   "push":
+    arriving=event
+    app.motion.slide_chips(app,event,Vector2(x+28,y),anchor,1.08,1.0)
+   "sweep":
+    app.motion.slide_chips(app,event,anchor,local_point(pot_center),1.0,pot_scale())
+   "pay":
+    app.motion.slide_chips(app,event,local_point(pot_center),Vector2(x+30,y),pot_scale(),1.42)
+   "fold":
+    muck(event,x,y,mine)
+ if p.bet:
+  var pile=app.chip(anchor.x-12.5,anchor.y-12.5,p.bet)
+  pile.scale=Vector2.ONE*1.08
+  if arriving:
+   app.motion.play(pile,arriving.start,arriving.end-arriving.start,func(t):
+    pile.modulate.a=smoothstep(.82,1.0,t)
+   )
+ if arriving and arriving.base:
+  var prior=app.chip(anchor.x-12.5,anchor.y-12.5,arriving.base)
+  app.motion.play(prior,arriving.start,arriving.end-arriving.start,func(t):
+   prior.modulate.a=1.0-smoothstep(.72,1.0,t)
+   if t>=1:prior.queue_free()
+  )
+
+func half_width(inner):
+ return 41 if inner else 55
+
+func fit_text(label):
+ var font=label.get_theme_font("font")
+ var font_size=label.get_theme_font_size("font_size")
+ while font_size>10 and font.get_string_size(label.text,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x>label.size.x:
+  font_size-=1
+ label.add_theme_font_size_override("font_size",font_size)
+
+# In portrait the board and each seat have distinct coordinate systems.
+func to_table(point):
+ return app.ui.get_transform()*point if vertical else point
+
+func local_point(point):
+ return app.ui.get_transform().affine_inverse()*point if vertical else point
+
+func pot_scale():
+ return (1.77 if vertical else 1.0)/app.ui.scale.x*1.38
+
+func muck(event,x,y,mine):
+ for j in 2:
+  var from=Vector2(x+121+j*81,y-32) if mine else Vector2(x-120+j*16,y+11)
+  var back=app.card("",from.x,from.y,36 if mine else 22,false)
+  back.z_index=2
+  var to=local_point(deck_center)-back.pivot_offset
+  app.motion.play(back,event.start,event.end-event.start,func(t):
+   back.position=from.lerp(to,smoothstep(.0,1.0,t))
+   back.rotation=lerpf(-.18 if j==0 else .18,1.1,t)
+   back.modulate.a=1.0-smoothstep(.42,.93,t)
+   if t>=1:back.queue_free()
+  )

@@ -141,3 +141,11 @@ Depuis la racine, lancer `python tests/responsive.py` avec le serveur local acti
 ### Reprise de la version Saphir
 
 Au premier démarrage, avant la reprise des salons, le serveur copie les fichiers JSON des salons existants dans `DATA_DIR/avant-saphir-v1`, vérifie chaque copie et conserve le dossier lors des démarrages suivants. La copie contient des données de jeu privées. Elle reste sur le même volume et ne couvre donc pas la perte du volume. Pour une restauration, arrêter les écritures et conserver les fichiers actuels à part avant de récupérer les salons concernés. Une restauration des données anciennes ferait perdre les actions postérieures à la copie.
+
+### Latence et fluidité
+
+Le compteur en millisecondes mesure le délai entre l’envoi de la sonde de jeu et la lecture de la réponse par Godot, toutes les cinq secondes. Le navigateur et le temps entre deux images peuvent donc influer sur cette valeur. Le client conserve la dernière mesure brute et écarte les sondes d’avant un réveil de l’onglet.
+
+Sur la table Club, après quatre images consécutives de plus de 50 ms ou en qualité faible, Godot mémorise le rendu du tapis et des sièges pendant les tours de mise. Les animations en cours se terminent avant de figer cette couche. Le chronomètre, les commandes et les messages restent indépendants. La mise en cache automatique dure jusqu’à la fermeture du client. L’historique complet est renvoyé à la connexion, aux changements de main ou de table, aux résultats et aux demandes de resynchronisation. Les anciens clients continuent de recevoir les états complets.
+
+Pour mesurer le délai local avec dix sièges, lancer une instance de test avec un répertoire temporaire, une clé de test et `PORT=18177`. Dans un deuxième terminal à la racine, avec les mêmes variables `PORT` et `OWNER_KEY`, exécuter `python3 tests/web_latency.py` avec Chromium, Playwright et websockets. Le test relève les intervalles entre rafraîchissements du navigateur, les allers-retours WebSocket et le délai entre le toucher du bouton de réserve et la réponse du serveur. Aucun accès à Railway. Pour tester la couche mémorisée dans le client natif, utiliser `BET_CACHE=1` avec `tests/betting.gd`.

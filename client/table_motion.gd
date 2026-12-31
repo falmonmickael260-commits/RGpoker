@@ -6,6 +6,7 @@ const PUSH = .29
 const SWEEP = .37
 const PAY = .55
 var now = 0.0
+var busy_until = 0.0
 var pockets = {}
 var board = {}
 var flights = []
@@ -28,6 +29,7 @@ func play_cues(effect):
  if cue:effect.call(cue[1],cue[2],cue[3])
 
 func clear():
+ busy_until=now
  pockets.clear()
  board.clear()
  opened.clear()
@@ -109,6 +111,7 @@ func play(node,start,duration,apply):
  if elapsed>=duration:
   apply.call(1.0)
   return
+ busy_until=maxf(busy_until,start+duration)
  var progress=clampf(elapsed/duration,0,1)
  apply.call(progress)
  var tw=node.create_tween()

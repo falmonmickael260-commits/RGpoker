@@ -59,6 +59,9 @@ var endpoint = "ws://127.0.0.1:8080"
 var nick = "Alex"
 var skin = 2
 var quality = 2
+var slow_frames=0
+var cache_table=false
+var next_hud_tick=0
 var sound = true
 var token = ""
 var code = ""
@@ -230,6 +233,7 @@ func box(bg,border=Color.TRANSPARENT,r=10):
  style.border_color = border
  style.set_border_width_all(1)
  style.set_corner_radius_all(r)
+ if cache_table:style.corner_detail=5
  return style
 
 func panel(x,y,w,h,bg=Color("081423ed"),border=Color("584c38"),r=12):
@@ -425,6 +429,7 @@ func reset():
  for n in ui.get_children():
   ui.remove_child(n)
   n.queue_free()
+ next_hud_tick=0
  network_label=null
  timer_ring=null
  timer_fill=null
@@ -438,8 +443,10 @@ func reset():
   pic(CLUB,0,0,logical.x,logical.y)
   panel(0,0,logical.x,logical.y,Color("03100faf"),Color.TRANSPARENT,0)
  else:
-  if view=="table" and not studio: panel(-200,-320,logical.x+400,logical.y+640,Color("060d12"),Color.TRANSPARENT,0)
-  else: pic(HALL,-200,-320,logical.x+400,logical.y+640)
+  if view=="table" and not studio:
+   panel(-200,-320,logical.x+400,logical.y+640,Color("040b10"),Color.TRANSPARENT,0)
+   return
+  pic(HALL,-200,-320,logical.x+400,logical.y+640)
  panel(-200,-320,logical.x+400,logical.y+640,Color("02090e66"),Color.TRANSPARENT,0)
 
 func toast(s):
@@ -802,7 +809,7 @@ func connect_room(a,secret=""):
  if ws.get_ready_state()!=WebSocketPeer.STATE_CLOSED: ws.close()
  ws=WebSocketPeer.new()
  ws.inbound_buffer_size=2097152
- pending={"a":a,"name":nick,"code":code,"skin":skin,"token":token}
+ pending={"a":a,"name":nick,"code":code,"skin":skin,"token":token,"reuseHistory":true}
  if a in ["create","join"]:
   var scope=endpoint.sha256_text()
   var secret_id=cfg.get_value("profiles",scope,"")
@@ -870,7 +877,14 @@ func _process(delta):
  motion.advance(delta)
  if view=="table":motion.play_cues(fx)
  var now=Time.get_ticks_msec()
- var wakeup=last_poll>0 and now-last_poll>2000
+ var frame_ms=now-last_poll
+ var wakeup=last_poll>0 and frame_ms>2000
+ # Select the cheaper rendering path on sustained frame drops, independently of ping.
+ if not cache_table and last_poll>0:
+  slow_frames=slow_frames+1 if frame_ms>50 and not wakeup else 0
+  if slow_frames>=4:
+   cache_table=true
+   if view=="table" and not studio:refresh_table_after_input=true
  last_poll=now
  ws.poll()
  # Drain queued traffic before deciding a connection is dead. Mobile browsers
@@ -915,7 +929,7 @@ func _process(delta):
     continue
    if msg.has("pong"):
     if ping_pending and not wakeup and int(msg.get("echo",last_ping))==last_ping:
-     ping_ms=maxi(0,Time.get_ticks_msec()-last_ping)
+     ping_ms=maxi(0,now-last_ping)
      ping_pending=false
      if state:
       sync_time=now
@@ -940,6 +954,12 @@ func _process(delta):
     save_session()
     continue
    if not msg.has("users"): continue
+   if msg.get("reuseHistory",false):
+    # Never carry a replay across a seat transfer, a new hand or a reconnect.
+    if authenticating or not state.has("g") or state.g.id!=msg.g.id or state.g.hand!=msg.g.hand or not state.g.get("history",[]):
+     send({"a":"state"})
+     continue
+    msg.g.history=state.g.history
    if msg.has("g") and (authenticating or wakeup):restoring=true
    var was_authenticating=authenticating
    authenticating=false
@@ -994,9 +1014,9 @@ func _process(delta):
  # response must not be interpreted as a lost connection or a false RTT.
  if token and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
   if now-last_ping>=PING_INTERVAL and not ping_pending:
-   last_ping=now
-   ping_pending=true
-   send({"a":"ping","level":state.g.levelNow if state.has("g") else -1,"echo":last_ping})
+   # Layout and packet processing above happened before the request went out.
+   last_ping=Time.get_ticks_msec()
+   ping_pending=send({"a":"ping","level":state.g.levelNow if state.has("g") else -1,"echo":last_ping})
   elif ping_pending and now-last_ping>15000 and now-last_packet<15000:
    # State messages prove the connection is alive even if a pong was lost.
    ping_pending=false
@@ -1028,6 +1048,9 @@ func _process(delta):
    request_sent=false
    attempts=0
  if authenticating or ws.get_ready_state()!=WebSocketPeer.STATE_OPEN: update_bet_controls()
+ # Redraw the clock at 20 Hz. Input, socket polling and animations still run every frame.
+ if now<next_hud_tick:return
+ next_hud_tick=now+50
  if is_instance_valid(network_label):
   var stale=ws.get_ready_state()!=WebSocketPeer.STATE_OPEN or now-last_packet>15000
   network_label.text="Hors ligne" if stale else ("%d ms"%ping_ms if ping_ms>=0 else "En ligne")
@@ -1745,10 +1768,7 @@ func portrait_table(g,changed,reveal):
  var total=0
  var root_ui=ui
  if not studio:
-  var arena=put(ARENA.instantiate(),0,165,1200,1590)
-  ui=arena
-  total=arena.render(self,g,reveal)
-  ui=root_ui
+  total=render_arena(g,reveal,165,1590)
   previous=g.ps.duplicate(true)
  else:
   var lit=[]
@@ -1824,12 +1844,50 @@ func shortcuts(g,total,slider,x,y,spacing,h,font):
  for j in 6:
   bet_button(labels[j],x+j*spacing,y,spacing-5,h,slider.set_value.bind(clamp(amounts[j],l.min,l.max)),false,font)
 
-func club_table(g,changed,reveal):
+# Only cache the non-interactive playing surface. The action clock, bet buttons,
+# network indicators, chat and overlays remain live on the main viewport.
+func render_arena(g,reveal,y,h):
  var outer=ui
- var arena=put(ARENA.instantiate(),0,62 if compact else 79,1200,468 if compact else 672)
+ var surface
+ var mount=ui
+ var cached=(cache_table or quality==0) and g.phase=="play"
+ if cached:
+  var frame=put(TextureRect.new(),0,y,1200,h)
+  frame.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+  surface=SubViewport.new()
+  surface.disable_3d=true
+  surface.transparent_bg=true
+  surface.gui_disable_input=true
+  var pixels=frame.size*outer.scale
+  var factor=minf(1.0,sqrt(1800000.0/maxf(1.0,pixels.x*pixels.y)))
+  surface.size=Vector2i((pixels*factor).ceil().max(Vector2(2,2)))
+  surface.render_target_update_mode=SubViewport.UPDATE_ALWAYS
+  frame.add_child(surface)
+  frame.texture=surface.get_texture()
+  mount=put(Control.new(),0,0,1200,h,surface)
+  mount.scale=Vector2(surface.size)/frame.size
+ var arena=put(ARENA.instantiate(),0,0 if cached else y,1200,h,mount)
  ui=arena
  var total=arena.render(self,g,reveal)
  ui=outer
+ if cached:
+  if is_instance_valid(timer_ring):
+   var layer=put(Control.new(),0,y,1200,h)
+   var seat=timer_ring.get_parent()
+   if seat!=arena:
+    layer.position+=seat.position
+    layer.scale=seat.scale
+   for node in [timer_ring,timer_fill,action_time]:node.reparent(layer,false)
+  var remaining=motion.busy_until-motion.now
+  if remaining>0:
+   var tw=arena.create_tween()
+   tw.tween_interval(remaining+.06)
+   tw.tween_callback(func():surface.render_target_update_mode=SubViewport.UPDATE_ONCE)
+  else:surface.render_target_update_mode=SubViewport.UPDATE_ONCE
+ return total
+
+func club_table(g,changed,reveal):
+ var total=render_arena(g,reveal,62 if compact else 79,468 if compact else 672)
  previous=g.ps.duplicate(true)
  if compact:
   finish(panel(0,0,1200,62,INK,Color.TRANSPARENT,0),"152943","080c12")
@@ -1864,7 +1922,7 @@ func club_table(g,changed,reveal):
   controls(g,total,changed)
  if drawer in ["stats","history","log","admin"]: tournament_panel(g)
  if g.phase=="end":
-  arena.create_tween().tween_callback(final_view).set_delay(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
+  ui.get_child(0).create_tween().tween_callback(final_view).set_delay(maxf(.02,(final_at-Time.get_ticks_msec())/1000.0))
 
 func compact_table(g,changed,reveal):
  if changed and g.turn==state.me: drawer=""

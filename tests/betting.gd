@@ -21,6 +21,10 @@ func run():
  if OS.get_environment("BET_PORTRAIT")=="1": root.size=Vector2i(390,844)
  var app=load("res://main.tscn").instantiate()
  root.add_child(app)
+ var test_cache=OS.get_environment("BET_CACHE")=="1"
+ if test_cache:
+  app.cache_table=true
+  app.studio=false
  app.sound=false
  app.music.stop()
  app.endpoint="ws://127.0.0.1:"+OS.get_environment("PORT") if OS.has_environment("PORT") else "ws://127.0.0.1:8080"
@@ -57,6 +61,13 @@ func run():
   printerr("host turn timeout");quit(6);return
  if app.compact!=(OS.get_environment("BET_TEST_COMPACT")=="1"):
   printerr("wrong test layout");quit(13);return
+ if test_cache:
+  var surfaces=app.ui.find_children("*","SubViewport",true,false)
+  if surfaces.size()!=1 or app.timer_ring.get_viewport()!=root or app.action_time.get_viewport()!=root:
+   printerr("clock isolated from interactive viewport");quit(26);return
+  var left=app.timer_fill.scale.x
+  await create_timer(.2).timeout
+  if app.timer_fill.scale.x>=left:printerr("frozen timer");quit(27);return
  var before=app.state.g.duplicate(true)
  if variant=="Tapis ou Fold":
   var shove:Button

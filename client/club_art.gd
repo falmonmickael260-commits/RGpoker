@@ -6,6 +6,29 @@ var clock=0.0
 var progress=1.0
 var animate=false
 
+# All card backs share one unit-width mesh instead of submitting 50 polygons
+# per card every time a new bet redraws the table.
+static var back_pattern:ArrayMesh
+static func pattern():
+ if back_pattern:return back_pattern
+ var points=PackedVector2Array()
+ var dx=.83/8.0
+ var dy=1.24/10.0
+ for i in range(-3,4):
+  for j in range(-4,5):
+   if abs(i)+abs(j)<3:continue
+   var dot=Vector2(i*dx,j*dy)
+   var radius=dx*(.42 if (i+j)%2==0 else .21)
+   var side=Vector2(.74*radius,0)
+   var up=Vector2(0,radius)
+   points.append_array(PackedVector2Array([dot-up,dot+side,dot+up,dot-up,dot+up,dot-side]))
+ var arrays=[]
+ arrays.resize(Mesh.ARRAY_MAX)
+ arrays[Mesh.ARRAY_VERTEX]=points
+ back_pattern=ArrayMesh.new()
+ back_pattern.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+ return back_pattern
+
 func _process(delta):
  if not animate:
   set_process(false)
@@ -91,12 +114,6 @@ func _draw():
    var padding=size.x*.085
    var rect=Rect2(Vector2.ONE*padding,size-Vector2.ONE*padding*2)
    draw_rect(rect,Color("f9cd84"),false,maxf(.7,size.x*.024),true)
-   var dx=rect.size.x/8.0
-   var dy=rect.size.y/10.0
-   for i in range(-3,4):
-    for j in range(-4,5):
-     if abs(i)+abs(j)<3:continue
-     var dot=c+Vector2(i*dx,j*dy)
-     diamond(dot,dx*.42 if (i+j)%2==0 else dx*.21)
+   draw_mesh(pattern(),null,Transform2D(Vector2(size.x,0),Vector2(0,size.x),c),ink)
    var sigil=PackedVector2Array([c-Vector2(0,size.y*.262),c+Vector2(size.x*.322,0),c+Vector2(0,size.y*.262),c-Vector2(size.x*.322,0),c-Vector2(0,size.y*.262)])
    draw_polyline(sigil,Color("edc57c"),maxf(.65,size.x*.022),true)

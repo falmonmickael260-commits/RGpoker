@@ -190,7 +190,19 @@ function broadcast(r,table){
   const w=peers.get(u.key)
   if(w?.readyState===1){
    if(w.bufferedAmount>524288)return w.terminate()
-   w.send(JSON.stringify(snapshot(r,i)))
+   const state=snapshot(r,i)
+   // History is immutable during betting. Always send a full first state per hand,
+   // table or connection, and full reveals, results and explicit repairs.
+   const g=state.g
+   if(w.reuseHistory&&g?.phase==='play'&&g.history?.length){
+    if(w.historyTable===g.id&&w.historyHand===g.hand){
+     delete g.history
+     state.reuseHistory=true
+    }
+    w.historyTable=g.id
+    w.historyHand=g.hand
+   }else w.historyTable=null
+   w.send(JSON.stringify(state))
   }
  })
 }
@@ -264,6 +276,7 @@ wss.on('connection',(w,req)=>{
     if(limit(ip+'invitation',24,60000)||!observe(w,room))return error('Diffusion indisponible')
     watching=true;clearTimeout(authTimer);return
    }
+   w.reuseHistory=m.reuseHistory===true
    let token
    if(a==='resume'){
     if(typeof m.token!=='string'||!room)return error('Session expirée')

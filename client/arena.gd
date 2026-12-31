@@ -185,7 +185,7 @@ func draw_seat(p,slot,mine):
  var rim=edge if active or allin or winner else Color("bea166")
  var bg=plate(x-98,y-38,211,76,fill,edge,30,active or winner or allin)
  app.finish(bg,"51401b" if winner else ("11529b" if active else "192c49"),"040c1b")
- if active and app.quality:
+ if active and app.quality and not app.cache_table:
   var style=bg.get_theme_stylebox("panel")
   var pulse=bg.create_tween().set_loops()
   pulse.tween_property(style,"shadow_size",20,.72).set_trans(Tween.TRANS_SINE)

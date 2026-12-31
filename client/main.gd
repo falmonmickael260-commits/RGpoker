@@ -20,7 +20,10 @@ const FELT=preload("res://felt.gdshader")
 const FABRICS=["Émeraude","Saphir","Bordeaux"]
 const BACKS=["Rubis","Nuit","Jade"]
 var haptics=true
+var track=0
 var ambient=0.25
+const TRACKS=["Casino","Minuit jazz","Salle","Silence"]
+const MODES=["Classique","Turbo","Hyper Turbo","Deep Stack","Heads-up","Bounty","Freezeout","Sit & Go"]
 var selected_guest=""
 var warned=false
 var timer_fill
@@ -128,9 +131,10 @@ func _ready():
  haptics=cfg.get_value("p","haptics",true)
  ambient=cfg.get_value("p","ambient",0.25)
  music.volume_db=linear_to_db(ambient)
- music.stream = SOUNDS[3]
+ track=clampi(int(cfg.get_value("p","track",0)),0,3)
+ choose_track()
  music.finished.connect(func(): music.play())
- if sound: music.play()
+ if sound and track!=3: music.play()
  menu()
  Engine.max_fps = 30 if quality == 0 else 60
  if saved_token:
@@ -144,6 +148,7 @@ func save():
  cfg.set_value("p","backs",backs)
  cfg.set_value("p","haptics",haptics)
  cfg.set_value("p","ambient",ambient)
+ cfg.set_value("p","track",track)
  cfg.save("user://royale.cfg")
  Engine.max_fps = 30 if quality == 0 else 60
 
@@ -229,10 +234,12 @@ func pic(t,x,y,w,h):
  var p = put(TextureRect.new(),x,y,w,h)
  p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
  p.texture = t
- if t==TABLE and (theme_id or quality):
+ var felt=state.get("rules",{}).get("theme",-1)
+ if felt<0: felt=theme_id
+ if t==TABLE and (felt or quality):
   var fabric=ShaderMaterial.new()
   fabric.shader=FELT
-  fabric.set_shader_parameter("dye",Color("305694") if theme_id==1 else (Color("91304a") if theme_id else Color("196b50")))
+  fabric.set_shader_parameter("dye",Color("305694") if felt==1 else (Color("91304a") if felt else Color("196b50")))
   fabric.set_shader_parameter("motion",quality==2)
   p.material=fabric
  return p
@@ -395,9 +402,10 @@ func menu(page="home"):
   btn("Ambiance   ·   %d %%"%(ambient*100),824,511,396,70,cycle_ambient.bind(url))
   btn("Tapis   ·   "+FABRICS[theme_id],380,605,396,70,customize.bind(true,url),false,21)
   btn("Dos   ·   "+BACKS[backs],824,605,396,70,customize.bind(false,url),false,21)
-  btn("Enregistrer",570,722,460,68,func(): set_url(url.text),true)
+  btn("Audio   ·   "+TRACKS[track],380,722,396,68,cycle_track.bind(url),false,22)
+  btn("Enregistrer",824,722,396,68,func(): set_url(url.text),true)
  else:
-  var lines = ["Même capital pour tous, 20 000 par défaut. Aucun rachat.","Blindes toutes les 4 min.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","À expiration du délai, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
+  var lines = ["Même capital pour tous, 20 000 par défaut. Recaves selon le salon.","Blindes toutes les 4 min par défaut.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","À expiration du délai, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
 # Use a real HTML input for entry and profile fields on Web. Unlike the
@@ -628,7 +636,7 @@ func cycle_quality(url):
 func toggle_sound(url):
  endpoint=url
  sound=not sound
- if sound: music.play()
+ if sound and track!=3: music.play()
  else: music.stop()
  menu("settings")
 
@@ -682,6 +690,14 @@ func connect_room(a,secret=""):
  ws=WebSocketPeer.new()
  ws.inbound_buffer_size=2097152
  pending={"a":a,"name":nick,"code":code,"skin":skin,"token":token}
+ if a in ["create","join"]:
+  var scope=endpoint.sha256_text()
+  var secret_id=cfg.get_value("profiles",scope,"")
+  if not secret_id:
+   secret_id=Crypto.new().generate_random_bytes(32).hex_encode()
+   cfg.set_value("profiles",scope,secret_id)
+   cfg.save("user://royale.cfg")
+  pending["profile"]=secret_id
  if a=="create": pending["ownerKey"]=secret
  authenticating=true
  request_sent=false
@@ -766,6 +782,14 @@ func _process(_delta):
      feed=msg
      spectator()
     continue
+   if msg.has("reaction"):
+    if not int(msg.sender) in muted:
+     var icon=txt(msg.reaction,logical.x/2-90,logical.y*.45,180,118,92,GOLD)
+     var tw=icon.create_tween().set_parallel()
+     tw.tween_property(icon,"position:y",logical.y*.18,1.35)
+     tw.tween_property(icon,"modulate:a",0,1.35)
+     tw.chain().tween_callback(icon.queue_free)
+    continue
    if msg.has("announcement"):
     toast("Annonce   ·   "+msg.announcement)
     continue
@@ -808,7 +832,7 @@ func _process(_delta):
    # Only compare visible fields. Clock and acknowledgement packets alone
    # cannot change a seat, pot or turn and must not recreate the controls.
    if was_authenticating: planned={}
-   if was_authenticating or state.get("delay")!=msg.get("delay") or state.get("cap")!=msg.get("cap") or state.get("ranks")!=msg.get("ranks") or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
+   if was_authenticating or state.get("rules")!=msg.get("rules") or state.get("profile")!=msg.get("profile") or state.get("delay")!=msg.get("delay") or state.get("cap")!=msg.get("cap") or state.get("ranks")!=msg.get("ranks") or state.get("turnMs")!=msg.get("turnMs") or state.get("bankMs")!=msg.get("bankMs") or not state or state.users!=msg.users or state.chat!=msg.chat or state.get("locked")!=msg.get("locked") or state.get("buy")!=msg.get("buy") or state.get("first")!=msg.get("first") or state.get("me")!=msg.get("me") or state.get("host")!=msg.get("host") or state.get("g")!=msg.get("g"):
     render_needed=true
    state=msg
    sync_time=now
@@ -924,12 +948,16 @@ func lobby():
   txt(("Prêt" if u.ready else "En attente") if u.on else "Hors ligne",x-96,y+174,192,32,17,MINT if u.ready else DIM)
   ready=ready and u.ready and u.on
  btn("Annuler mon accord" if state.users[state.me].ready else "Je suis prêt",145,733,415,71,send.bind({"a":"ready"}),true,23)
- if state.host==state.me:
+ if state.rules.mode=="Sit & Go":
+  txt("Départ à %d joueurs prêts"%state.capacity,610 if compact else 640,540 if compact else 733,540,80,24,GOLD)
+ elif state.host==state.me:
   var b=btn("Lancer le tournoi",647,733,415,71,send.bind({"a":"start"}),ready,23)
   b.disabled=not ready
  else: txt("L’hôte lance le tournoi",640,733,420,71)
  chat(110)
  if drawer=="manage": manage()
+ elif drawer=="formats": format_panel()
+ elif drawer=="career": career_panel()
 
 func copy_code():
  if OS.has_feature("web"):
@@ -959,7 +987,7 @@ func chat(y):
  btn("→",1478,663,80,48,submit_chat,true)
  for j in 3:
   var emoji=["♥","☺","★"][j]
-  btn(emoji,1215+j*63,720,55,47,post.bind(emoji),false,24)
+  btn(emoji,1215+j*63,720,55,47,send.bind({"a":"reaction","symbol":emoji}),false,24)
  btn("Masquer…",1406,720,151,47,filters,false,17)
  txt("Salon   "+code,1210,778,350,48,18,DIM)
  if state.chat:
@@ -1061,6 +1089,7 @@ func standings(x,y):
  for j in mini(9,rows.size()-first):
   var row=rows[first+j]
   var seat="Table %d"%row.table if row.table else "Éliminé"
+  if state.rules.mode=="Bounty": seat+=" · %d pts"%row.get("points",0)
   txt("%d.   %s      ·      %s      ·      %d"%[first+j+1,row.name,seat,row.stack],x,y+53+j*34,895,34,21,MINT if row.uid==state.uid else IVORY)
 
 func table_view():
@@ -1070,7 +1099,7 @@ func table_view():
   reset()
   var x=logical.x/2-460
   panel(x,38,920,579,INK,GOLD)
-  txt("Vainqueur   ·   "+state.ranks[0].name if g.ended else "Classement général",x,50,920,62,30,GOLD,true)
+  txt("Vainqueur   ·   "+state.ranks[0].name if g.ended else ("Inscrit · prochaine main" if g.waiting else "Classement général"),x,50,920,62,30,GOLD,true)
   standings(x+12,119)
   if state.me==state.host:
    if g.ended:
@@ -1291,11 +1320,38 @@ func bank_control(g,x,y,h):
  bet_button("+ %d s"%ceili(bank/1000.0),x,y,180,h,bet_move.bind("bank",0,g.id,g.seq),false,20)
  return true
 
+func after_hand(g):
+ if g.phase not in ["pause","end"] or not g.result: return false
+ var p=g.ps[state.me]
+ var y=536 if compact else 759
+ var actions=[]
+ var rules=state.rules
+ if p.initial and g.board.size()<5 and not g.has("rabbit"): actions.append(["Rabbit Hunt","rabbit"])
+ if not p.fold and g.get("history",[]) and g.history[0].has("revealed") and not g.has("shown") and g.ps.filter(func(q):return not q.fold).size()==1: actions.append(["Montrer mes cartes","show"])
+ if not p.stack and rules.rebuys and not p.get("returning",false) and (rules.rebuys<0 or p.get("rebuys",0)<rules.rebuys): actions.append(["Recave +%d"%state.buy,"rebuy"])
+ if p.stack and rules.addon and not p.get("added",false) and not p.get("requested",false) and g.ps.filter(func(q):return q.stack>0).size()>1: actions.append(["Add-on +%d"%state.buy,"addon"])
+ var results=g.result.map(func(r):return g.ps[r.i].name+" +%d"%r.amount)
+ var status="   /   ".join(results)
+ if p.get("returning",false): status+="   ·   Recave confirmée"
+ if p.get("requested",false): status+="   ·   Add-on confirmé"
+ if g.has("shown"): status+="   ·   Cartes montrées"
+ if g.has("rabbit"):
+  txt("Rabbit Hunt",36,y+45,230,63,24,GOLD)
+  for j in 5: card(g.rabbit[j],272+j*52,y+44,44,false)
+ if not actions and not g.has("rabbit") and not p.get("returning",false) and not p.get("requested",false) and not g.has("shown"): return false
+ txt(status,34,y,1120,41,21,GOLD)
+ var start=551 if g.has("rabbit") else 35
+ for j in actions.size():
+  var w=(1150-start)/actions.size()
+  btn(actions[j][0],start+j*w,y+43,w-9,66,send.bind({"a":actions[j][1],"id":g.id,"hand":g.hand}),j==0,21)
+ return true
+
 func controls(g,total,changed):
  panel(22,753,1155,129)
  if g.has("paused"):
   paused_controls(g)
   return
+ if after_hand(g): return
  if not g.legal:
   if prepare_controls(g,548 if compact else 775): return
   var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
@@ -1347,6 +1403,7 @@ func final_view():
  for j in rows.size():
   for k in 7: txt(rows[j][k],[586,654,836,940,1026,1132,1396][k],185+j*45,[66,181,100,84,105,260,134][k],43,17,GOLD if j<=1 else IVORY)
  btn("Menu principal",634,704,385,68,home)
+ if state.rules.mode=="Bounty": txt("Primes du vainqueur   ·   %d points"%win.get("points",0),20,806,550,48,22,GOLD)
  if state.host==state.me: btn("Exporter",1078,785,404,58,export_results)
  if state.host==state.me: btn("Rejouer",1078,704,404,68,send.bind({"a":"again"}),true)
 
@@ -1522,6 +1579,7 @@ func compact_controls(g,total,changed):
  if g.has("paused"):
   paused_controls(g)
   return
+ if after_hand(g): return
  if not g.legal:
   if prepare_controls(g,548 if compact else 775): return
   var s="Prochaine main…" if g.turn<0 else "À "+g.ps[g.turn].name+" de jouer"
@@ -1571,7 +1629,7 @@ func compact_chat():
  btn("Envoyer",762,343,140,76,submit_chat,true,23)
  for j in 3:
   var emoji=["♥","☺","★"][j]
-  btn(emoji,300+j*115,434,105,73,post.bind(emoji),false,30)
+  btn(emoji,300+j*115,434,105,73,send.bind({"a":"reaction","symbol":emoji}),false,30)
  btn("Masquer…",650,434,250,73,compact_mute,false,24)
 
 func compact_mute():
@@ -1581,7 +1639,7 @@ func compact_mute():
 
 func compact_lobby():
  panel(8,6,1184,648)
- txt(code,24,21,250,76,45,GOLD,true)
+ txt(code,145,21,133,76,39,GOLD,true)
  btn("Copier",283,19,170,77,copy_code,false,26)
  lobby_tools(465,19,325,77)
  btn("Chat",804,19,172,77,toggle_drawer.bind("chat"),drawer=="chat",26)
@@ -1597,12 +1655,16 @@ func compact_lobby():
   txt(("Prêt" if u.ready else "En attente") if u.on else "Hors ligne",x-114,y+170,228,34,22,MINT if u.ready else DIM)
   ready=ready and u.ready and u.on
  btn("Annuler mon accord" if state.users[state.me].ready else "Je suis prêt",38,540,540,92,send.bind({"a":"ready"}),true,29)
- if state.host==state.me:
+ if state.rules.mode=="Sit & Go":
+  txt("Départ à %d joueurs prêts"%state.capacity,610 if compact else 640,540 if compact else 733,540,80,24,GOLD)
+ elif state.host==state.me:
   var b=btn("Lancer le tournoi",622,540,540,92,send.bind({"a":"start"}),ready,29)
   b.disabled=not ready
  else: txt("L’hôte lance le tournoi",622,540,540,92,25)
  if drawer=="chat": compact_chat()
  if drawer=="manage": manage()
+ elif drawer=="formats": format_panel()
+ elif drawer=="career": career_panel()
 
 func fullscreen_button(x,y):
  btn("Écran",x,y,88,54,fullscreen,false,18)
@@ -1626,6 +1688,18 @@ func toggle_vibration(url):
  buzz(65)
  menu("settings")
 
+func choose_track():
+ music.stop()
+ music.stream=[SOUNDS[3],preload("res://art/minuit.ogg"),preload("res://art/room.wav"),null][track]
+
+func cycle_track(url):
+ endpoint=url.text
+ track=(track+1)%4
+ choose_track()
+ if sound and track!=3: music.play()
+ save()
+ menu("settings")
+
 func cycle_ambient(url):
  endpoint=url.text
  ambient=fmod(ambient+.25,1.25)
@@ -1634,12 +1708,13 @@ func cycle_ambient(url):
 
 func lobby_tools(x,y,w,h):
  var small=[10,20,30,50][int(state.get("first",0))]
- var caption="%d jetons   ·   %d/%d"%[state.get("buy",20000),small,2*small]
- var title="Entrées fermées" if state.get("locked",false) else "%d / 100 joueurs"%state.users.size()
+ var caption="%s · %d · %d/%d"%[state.rules.mode,state.buy,small,2*small]
+ btn("Profil",24 if compact else 370,19 if compact else 113,120 if compact else 150,77 if compact else 42,toggle_drawer.bind("career"),false,20)
+ var title="Entrées fermées" if state.get("locked",false) else "%d / %d joueurs"%[state.users.size(),state.capacity]
  if state.me==state.host:
-  btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + "%d / 100"%state.users.size()+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
+  btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + "%d / %d"%[state.users.size(),state.capacity]+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
  else:
-  txt(title+"\n"+caption,x,y,w,h,21,GOLD)
+  btn(title+"\n"+caption,x,y,w,h,toggle_drawer.bind("formats"),false,18)
 
 func cycle_delay():
  var values=[-1,0,15,30]
@@ -1660,6 +1735,67 @@ func cycle_timer(bank):
 func configure(buy,first,locked):
  send({"a":"settings","buy":buy,"first":first,"locked":locked})
 
+func change_rule(key,value):
+ var data={"a":"settings","buy":state.buy,"first":state.first,"locked":state.locked}
+ data[key]=value
+ if key=="mode":
+  data.levelMs=120000 if value=="Turbo" else (60000 if value=="Hyper Turbo" else 240000)
+  data.buy=50000 if value=="Deep Stack" else 20000
+  if value in ["Heads-up","Sit & Go"]: data.late=0
+  if value=="Freezeout":
+   data.rebuys=0
+   data.addon=false
+ send(data)
+
+func next_rule(key,values):
+ var current=state.get(key,state.rules.get(key))
+ change_rule(key,values[(values.find(int(current))+1)%values.size()])
+
+func format_panel():
+ var x=logical.x/2-545
+ var y=logical.y/2-306
+ var shield=panel(0,0,logical.x,logical.y,Color("000910df"))
+ shield.mouse_filter=Control.MOUSE_FILTER_STOP
+ panel(x,y,1090,612,INK,GOLD)
+ var o=state.rules
+ txt("Format et options",x+15,y+9,700,70,34,GOLD,true)
+ btn("Retour",x+816,y+12,255,62,toggle_drawer.bind("manage" if state.me==state.host else ""),false,23)
+ for j in MODES.size():
+  var b=btn(MODES[j],x+18+265*(j%4),y+90+int(j/4)*75,254,67,change_rule.bind("mode",MODES[j]),o.mode==MODES[j],23)
+  b.disabled=state.me!=state.host or (j==4 and state.users.size()>2)
+ var host=state.me==state.host
+ var freeze=o.mode=="Freezeout"
+ var labels=["Places   %d"%(2 if o.mode=="Heads-up" else state.cap),"Niveaux   %d min"%(o.levelMs/60000),"Capital   %d"%state.buy,"Recaves   "+("∞" if o.rebuys<0 else str(int(o.rebuys))),"Add-on   "+("Oui" if o.addon else "Non"),"Retard   %d min"%o.late,"Feutre   "+("Libre" if o.theme<0 else FABRICS[o.theme])]
+ var callbacks=[cycle_cap,next_rule.bind("levelMs",[60000,120000,240000,360000,600000]),next_rule.bind("buy",[5000,10000,20000,50000]),next_rule.bind("rebuys",[0,1,2,3,-1]),change_rule.bind("addon",not o.addon),next_rule.bind("late",[0,5,10,20]),next_rule.bind("theme",[-1,0,1,2])]
+ for j in labels.size():
+  var b=btn(labels[j],x+18+352*(j%3),y+250+int(j/3)*85,340,76,callbacks[j],false,22)
+  b.disabled=not host or (freeze and j in [3,4]) or (j==5 and o.mode in ["Heads-up","Sit & Go"]) or (j==0 and o.mode=="Heads-up")
+ txt("Recave ou add-on = un capital de départ. Crédit à la prochaine main.",x+10,y+510,1070,43,21,DIM)
+ txt("100 points par élimination" if o.mode=="Bounty" else "Modifier les règles annule les accords.",x+10,y+551,1070,42,21,GOLD)
+
+func career_panel():
+ var x=logical.x/2-552
+ var y=logical.y/2-300
+ var shade=panel(0,0,logical.x,logical.y,Color("000910ea"))
+ shade.mouse_filter=Control.MOUSE_FILTER_STOP
+ panel(x,y,1104,600,INK,GOLD)
+ btn("Fermer",x+880,y+16,207,67,toggle_drawer.bind(""),true,24)
+ txt("Mon parcours",x+23,y+17,645,64,35,GOLD,true)
+ var p=state.profile.mine
+ if p:
+  var n=maxi(1,int(p.played))
+  var lines=["Rang %d   ·   %d points   ·   Record #%d"%[p.rank,p.score,p.best],"%d tournois   ·   %d titres   ·   %d finales"%[p.events,p.wins,p.finals],"%d mains   ·   %.1f %% gagnées"%[p.played,100.0*p.won/n],"VPIP %.1f %%    PFR %.1f %%    3-bet %.1f %%"%[100.0*p.vpip/n,100.0*p.pfr/n,100.0*p.three/maxi(1,int(p.chances))],"%d éliminations   ·   %d tapis gagnés"%[p.kos,p.allInWins],"Pot max. %d   ·   %s"%[p.big,p.comb],"Bounty   ·   %d points"%p.points]
+  for j in lines.size(): txt(lines[j],x+14,y+90+j*42,632,41,23,MINT if j==0 else IVORY)
+  for j in p.results.size():
+   var h=15+75*float(p.results[j].score)/maxi(1,int(p.score))
+   panel(x+615-29*j,y+485-h,22,h,GOLD,Color.TRANSPARENT,3)
+  txt("   ♦   ".join(p.badges),x+12,y+501,1080,68,20,GOLD)
+ else: txt("Termine un tournoi pour obtenir un rang.",x+16,y+163,632,80,23,DIM)
+ txt("Classement général",x+670,y+97,409,57,26,GOLD)
+ for j in state.profile.top.size():
+  var row=state.profile.top[j]
+  txt("%d.   %s   ·   %d pts"%[j+1,row.name,row.score],x+665,y+159+57*j,420,53,22,MINT if row.name=="Moi" else IVORY)
+
 func manage():
  if state.me!=state.host: return
  var x=logical.x/2-523
@@ -1668,7 +1804,7 @@ func manage():
  shield.mouse_filter=Control.MOUSE_FILTER_STOP
  panel(x,y,1046,580,INK,GOLD)
  btn("Public fermé" if state.delay<0 else "Public +%d s"%state.delay,x+22,y+13,290,72,cycle_delay,false,22)
- btn("%d places par table"%state.cap,x+328,y+13,476,72,cycle_cap,false,23)
+ btn("Format   ·   "+state.rules.mode,x+328,y+13,476,72,toggle_drawer.bind("formats"),true,23)
  btn("Fermer",x+823,y+13,200,72,toggle_drawer.bind("manage"),true,24)
  txt("Capital de départ",x+20,y+94,465,40,22,DIM)
  txt("Blindes initiales",x+533,y+94,476,40,22,DIM)
@@ -1737,7 +1873,7 @@ func request_pause():
 func export_results():
  var rows=state.get("ranks",[])
  if not rows:
-  for p in state.g.ps: rows.append({"name":p.name,"stack":p.stack,"place":p.place})
+  for p in state.g.ps: rows.append({"name":p.name,"stack":p.stack,"place":p.place,"points":p.get("points",0)})
  var data=JSON.stringify(rows,"  ")
  if OS.has_feature("web"):
   JavaScriptBridge.download_buffer(data.to_utf8_buffer(),"resultats.json","application/json")
@@ -1780,10 +1916,11 @@ func tournament_panel(g):
   order.sort_custom(func(a,b):
    if a.place or b.place: return (a.place if a.place else 0)<(b.place if b.place else 0)
    return a.stack+a.bet>b.stack+b.bet)
-  var rows=[["Rang","Pseudo","Tapis","Mise","Victoires"]]
+  var bounty=state.rules.mode=="Bounty"
+  var rows=[["Rang","Pseudo","Tapis","Mise","Primes" if bounty else "Victoires"]]
   for j in order.size():
    var p=order[j]
-   rows.append([int(p.place) if p.place else j+1,p.name,int(p.stack),int(p.bet),int(p.won)])
+   rows.append([int(p.place) if p.place else j+1,p.name,int(p.stack),int(p.bet),int(p.get("points",0)) if bounty else int(p.won)])
   for j in rows.size():
    for k in 5:
     txt(rows[j][k],x+[16,117,409,585,723][k],y+75+j*33,[93,280,166,135,174][k],33,21,GOLD if not j else (MINT if order[j-1].i==state.me else IVORY))

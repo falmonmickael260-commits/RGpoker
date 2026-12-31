@@ -279,6 +279,13 @@ wss.on('connection',(w,req)=>{
    if(r.g&&!r.g.tables&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/(r.g.levelMs||420000)))w.send(JSON.stringify(snapshot(r,i)))
    return
   }
+  if(a==='reaction'&&['♥','☺','★'].includes(m.symbol)&&!limit('reaction'+u.key,5)){
+   const [g,seat]=locate(r.g,i)
+   if(r.g&&!g)return error('Table terminée')
+   const targets=g?g.ps.map(p=>r.users[p.uid??p.i]):r.users
+   for(const x of targets)if(online(x))peers.get(x.key).send(JSON.stringify({reaction:m.symbol,sender:seat}))
+   return
+  }
   if(i===0&&owned(r)&&a==='broadcast'&&r.g&&typeof m.text==='string'&&m.text.trim()&&!limit(u.key,5)){
    const text=m.text.replace(/[\x00-\x1f]/g,' ').slice(0,120)
    note(r,'Annonce • '+text)

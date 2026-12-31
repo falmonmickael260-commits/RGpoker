@@ -50,7 +50,7 @@ function extras(t,uid,m){
   p.returning=true
   return true
  }
- if(m.a==='show'&&!g.shown&&!p.fold&&g.ps.filter(q=>!q.fold).length===1&&g.result.some(x=>x.i===i)){
+ if(m.a==='show'&&g.history?.[0]?.revealed&&!g.shown&&!p.fold&&g.ps.filter(q=>!q.fold).length===1&&g.result.some(x=>x.i===i)){
   g.shown=i+1
   g.history[0].revealed[i]=[...p.cards]
   delete g.archived

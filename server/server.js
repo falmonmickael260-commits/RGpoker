@@ -53,7 +53,21 @@ function verifySavedGame(r){
  }
  if(ids.size!==r.users.length)throw Error('Effectif incohérent')
 }
-for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.test(x))){
+const roomFiles=fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.test(x))
+// The previous production build stored all rooms in root-level JSON files.
+// Complete the private local backup before any room can be saved or archived.
+const backup=dir+'/avant-saphir-v1'
+if(!fs.existsSync(backup)){
+ const tmp=fs.mkdtempSync(backup+'.tmp-')
+ for(const file of roomFiles){
+  const bytes=fs.readFileSync(dir+'/'+file)
+  fs.writeFileSync(tmp+'/'+file,bytes,{mode:0o600,flag:'wx',flush:true})
+  if(!bytes.equals(fs.readFileSync(tmp+'/'+file)))throw Error('Copie de sauvegarde incomplète')
+ }
+ fs.renameSync(tmp,backup)
+ console.warn(JSON.stringify({event:'backup_complete',rooms:roomFiles.length}))
+}
+for(const file of roomFiles){
  let r
  try{
   r=JSON.parse(fs.readFileSync(dir+'/'+file))
@@ -62,6 +76,13 @@ for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.
  }catch(e){unreadableCodes.add(file.slice(0,-5));console.warn('Salon illisible, conservé sur disque:',file,e.message);continue}
  // Old rooms may finish their current tournament but cannot start another.
  if(!owned(r)&&!r.g){unavailable.add(r.code);continue}
+ // The previously deployed server used four-minute levels without persisting levelMs.
+ if(r.g&&!r.g.tables){
+  r.g.levelMs??=options(r).levelMs
+  for(const p of r.g.ps)p.bank??=r.bankMs??30000
+  clearLegacyBreak(r.g,Date.now())
+  delete r.g.disconnectPauseUntil
+ }
  if(r.g?.paused&&!r.g.breakUntil)toggle(r.g,Date.now())
  for(const u of r.users){u.ready=false;u.off=Date.now();u.seat??=crypto.randomUUID()}
  delete r.launchAt
@@ -73,7 +94,7 @@ const online=u=>peers.get(u.key)?.readyState===1
 const actionId=g=>g.id+":"+g.seq
 function snapshot(r,i){
  const uid=i,[g,seat]=locate(r.g,i),now=Date.now()
- const s={now,launchAt:r.launchAt,profile:profiles.view(r.users[i]),rules:options(r),capacity:capacity(r),delay:r.delay??-1,cap:tableSeats(r.cap),turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const s={now,launchAt:r.launchAt,profile:profiles.view(r.users[i]),rules:options(r),capacity:capacity(r),delay:r.delay??-1,cap:tableSeats(r.cap),turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||20000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
  if(i===0&&owned(r)&&r.g){
   s.monitor=(r.g.tables||[r.g]).map((g,j)=>({
    table:j+1,phase:g.phase,until:g.until,actor:g.ps[g.turn]?.name||'—',
@@ -100,12 +121,12 @@ function snapshot(r,i){
  if(!g)return s
  const {deck,ps,actions,...state}=g
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
- const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/(g.levelMs||420000))
+ const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/(g.levelMs||240000))
  const mine=ps[i]
  s.ack=r.users[uid].ack
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
  s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||g.shown===p.i+1||reveal&&!p.fold?p.cards:[]})),
-  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*(g.levelMs||420000),
+  next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*(g.levelMs||240000),
   pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?{...legal(g),actionId:actionId(g)}:null}
  if(r.g.tables&&g.phase==='end')s.g.phase='pause'
  return s
@@ -215,7 +236,7 @@ function begin(r){
 function launch(r){
  delete r.launchAt
  for(const u of r.users){delete u.stats;delete u.finalist}
- r.g=start(r.users,Date.now(),{...options(r),cap:r.cap,buy:r.buy||10000,first:r.first,turnMs:r.turnMs,bankMs:r.bankMs})
+ r.g=start(r.users,Date.now(),{...options(r),cap:r.cap,buy:r.buy||20000,first:r.first,turnMs:r.turnMs,bankMs:r.bankMs})
  r.g.tracked=true
  note(r,'Tournoi lancé • '+options(r).mode)
 }
@@ -225,7 +246,7 @@ wss.on('connection',(w,req)=>{
  if(wss.clients.size>500||limit(ip,100)||process.env.ORIGIN&&req.headers.origin&&req.headers.origin!==process.env.ORIGIN)return w.close()
  let r,u,watching=false
  const authTimer=setTimeout(()=>{if(!u)w.terminate()},15000)
- w.once('close',()=>clearTimeout(authTimer))
+ w.once('close',()=>{clearTimeout(authTimer);rates.delete(w)})
  const error=message=>{console.warn(JSON.stringify({event:'rejected',message}));w.send(JSON.stringify({error:message}))}
  w.lastSeen=Date.now();w.on('pong',()=>w.lastSeen=Date.now());w.on('error',e=>console.error(e.message))
  w.on('message',raw=>{
@@ -282,7 +303,7 @@ wss.on('connection',(w,req)=>{
    const pong={pong:Date.now()}
    if(Number.isSafeInteger(m.echo))pong.echo=m.echo
    w.send(JSON.stringify(pong))
-   if(r.g&&!r.g.tables&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/(r.g.levelMs||420000)))w.send(JSON.stringify(snapshot(r,i)))
+   if(r.g&&!r.g.tables&&!r.g.paused&&m.level!==undefined&&m.level!==(r.g.first||0)+Math.floor((Date.now()-r.g.start)/(r.g.levelMs||240000)))w.send(JSON.stringify(snapshot(r,i)))
    return
   }
   if(r.launchAt&&a!=='leave')return error('Départ imminent')
@@ -317,7 +338,7 @@ wss.on('connection',(w,req)=>{
    const turnMs=m.turnMs??r.turnMs??30000,bankMs=m.bankMs??r.bankMs??30000
    if(![15000,30000,45000,60000].includes(turnMs)||![0,15000,30000,60000].includes(bankMs))return error('Durées invalides')
    if(m.delay!==undefined)r.delay=m.delay<0?null:m.delay
-   if(JSON.stringify(rules)!==JSON.stringify(options(r))||priorDelay!==r.delay||cap!==tableSeats(r.cap)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+   if(JSON.stringify(rules)!==JSON.stringify(options(r))||priorDelay!==r.delay||cap!==tableSeats(r.cap)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||20000)||m.first!==(r.first||0)){
     r.users.forEach(x=>x.ready=false)
     r.rules=rules;r.cap=cap;r.turnMs=turnMs;r.bankMs=bankMs;r.buy=m.buy;r.first=m.first
     note(r,'Nouveaux réglages • confirmez à nouveau')
@@ -326,11 +347,17 @@ wss.on('connection',(w,req)=>{
   }else if(!r.g&&owned(r)&&i===0&&a==='remove'){
    const index=r.users.findIndex(x=>x.seat===m.seat)
    if(index<=0)return error('Siège inconnu')
+   if(r.users[index].ready)return error('Expulsion refusée • ce joueur est déjà prêt')
    const [guest]=r.users.splice(index,1)
    const peer=peers.get(guest.key)
    peers.delete(guest.key)
    if(peer){peer.send(JSON.stringify({error:'Accès retiré'}));peer.close()}
-   r.locked=true;r.chat=[];note(r,guest.name+' retiré • entrées verrouillées')
+   // Keep the host's admissions setting and disassociate messages from the old seat.
+   for(const m of r.chat){
+    if(m.i===index){m.i=-1;m.text=guest.name+' · '+m.text}
+    else if(m.i>index)m.i--
+   }
+   note(r,guest.name+' retiré du salon')
   }else if(a==='ready'&&!r.g){
    u.ready=!u.ready
    if(options(r).mode==='Sit & Go'&&r.users.length===capacity(r)&&owned(r)&&r.users.every(x=>online(x)&&x.ready))begin(r)

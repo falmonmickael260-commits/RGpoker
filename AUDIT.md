@@ -81,3 +81,9 @@ Le changement de couleur et de disposition porte sur le client et l’export Web
 
 - `server/options.js`, `engine.js`, `server.js` et `tournament.js` centralisent la limite et la vérifient à la distribution, en reprise et au regroupement. `client/main.gd` et l’export Web distinguent places et inscriptions.
 - 43 tests Node réussis. Dans `server/tournament.test.js`, vérification des répartitions pour 10, 11, 20, 21 et 100 inscrits et d'une entrée tardive suivie d'une fusion à dix après restauration. Les huit formats passent dans `tests/options.gd`. Ces vérifications locales ne mesurent pas la charge en production.
+
+## Préparation de la mise en ligne depuis e9da1d5
+
+- Comparaison du commit Railway avec la branche principale. Dans `server/server.js`, `engine.js` et `client/main.gd`, maintien des quatre minutes pour les anciennes parties sans durée enregistrée, conservation des durées explicites, nettoyage de l’ancienne pause de déconnexion et des compteurs réseau, récupération après réponse de mise perdue. Seuls les invités non prêts peuvent être retirés. L’état du verrou reste inchangé. Export Web reconstruit.
+- Sauvegarde privée unique des salons avant reprise sur le volume existant. Le forfait Railway ne permet pas de lancer une sauvegarde manuelle séparée. Exécution locale avec le moteur e9da1d5, une main à deux joueurs et deux redémarrages. Copie identique, jetons, cartes et échéance conservés.
+- `engine.test.js`, `network.test.js`, `recovery.test.js` actualisés. Le premier passage signalait une attente de sept minutes héritée de main. Le test vérifie maintenant les quatre minutes de production et le respect de sept minutes explicitement enregistrées. Dernière suite Node complète réussie, 43 tests. Godot 4.4.1, options et mises avec reconnexion réussies. `tests/web_recovery.py` réussi dans Chromium sur ordinateur et mobile émulé. Pas de téléphone physique.

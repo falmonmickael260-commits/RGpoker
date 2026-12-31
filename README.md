@@ -17,9 +17,9 @@ En local, créer server/.env avec une ligne OWNER_KEY suivie du signe égal et d
 
 Consulter les [règles à la table](REGLES.md) pour les mises, les pots, les déconnexions et les formats.
 
-Dans le salon, le propriétaire ouvre **Gérer**. Le réglage initial est de 20 000 jetons avec blindes 10/20. Les options de capital sont 5 000, 10 000, 20 000 et 50 000 jetons. Les départs possibles sont 10/20, 20/40 ou 50/100. Un changement de capital ou de niveau réinitialise les accords. Le verrou bloque les nouvelles entrées et préserve le retour des invités déjà inscrits. Retirer un invité invalide sa session et ferme les entrées. Après une réouverture, toute personne ayant le code peut à nouveau demander une place.
+Dans le salon, le propriétaire ouvre **Gérer**. Le réglage initial est de 20 000 jetons avec blindes 10/20. Les options de capital sont 5 000, 10 000, 20 000 et 50 000 jetons. Les départs possibles sont 10/20, 20/40 ou 50/100. Un changement de capital ou de niveau réinitialise les accords. Le verrou bloque les nouvelles entrées et préserve le retour des invités déjà inscrits. L’hôte peut retirer un invité qui n’est pas encore prêt. Sa session est invalidée et les entrées gardent leur réglage. Après une réouverture, toute personne ayant le code peut à nouveau demander une place.
 
-Le format classique utilise par défaut des niveaux de quatre minutes. La hausse s’applique à la main suivante. Les anciennes sauvegardes sans durée explicite gardent sept minutes. Aucun arrêt automatique après 30 minutes.
+Le format classique utilise par défaut des niveaux de quatre minutes. La hausse s’applique à la main suivante. Les anciennes sauvegardes sans durée explicite reprennent à quatre minutes comme sur la version Railway précédente. Aucun arrêt automatique après 30 minutes.
 
 **Gérer** permet de choisir 4, 6, 8 ou 10 places par table. Si le nombre de joueurs dépasse cette limite, le serveur répartit les sièges et attend la fin de toutes les mains pour transférer les joueurs et fusionner les tables. Les tables les plus rapides peuvent donc attendre. Le classement général reste disponible dans **Tournoi**.
 
@@ -135,3 +135,7 @@ Depuis la racine, lancer `python tests/responsive.py` avec le serveur local acti
 - Dans server, exécuter npm test puis node load.js. Le second script crée des serveurs locaux isolés et simule des sessions restaurées. Les inscriptions ordinaires restent limitées par adresse IP, notamment à 24 tentatives par minute. Tenir compte du Wi-Fi partagé.
 - Refaire les essais tactiles et de reconnexion sur iOS et Android physiques avant publication. Le jeton de la dernière session est conservé dans le navigateur. Utiliser un profil privé à chaque joueur et uniquement une origine HTTPS de confiance.
 - L’export Web utilise le moteur Godot 4.4.1 du dépôt. Si seul le paquet est remplacé avec --export-pack, actualiser la taille index.pck dans index.html.
+
+### Reprise de la version Saphir
+
+Au premier démarrage, avant la reprise des salons, le serveur copie les fichiers JSON des salons existants dans `DATA_DIR/avant-saphir-v1`, vérifie chaque copie et conserve le dossier lors des démarrages suivants. La copie contient des données de jeu privées. Elle reste sur le même volume et ne couvre donc pas la perte du volume. Pour une restauration, arrêter les écritures et conserver les fichiers actuels à part avant de récupérer les salons concernés. Une restauration des données anciennes ferait perdre les actions postérieures à la copie.

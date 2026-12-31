@@ -53,7 +53,7 @@ function deal(g,now){
  const {ps}=g
  if(ps.length>MAX_SEATS)throw new RangeError('Trop de joueurs à la table')
  delete g.equity;delete g.win;delete g.tie;delete g.cases
- g.level=(g.first||0)+Math.floor((now-g.start)/(g.levelMs||420000))
+ g.level=(g.first||0)+Math.floor((now-g.start)/(g.levelMs||240000))
  g.bb=2*blind(g.level)
  delete g.rabbit;delete g.shown
  g.actions=[];g.raises=0

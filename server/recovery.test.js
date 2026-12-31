@@ -8,8 +8,11 @@ test('serveur restauré sans clients, expiration et diffusion en lecture seule',
  const dir=fs.mkdtempSync(os.tmpdir()+'/rg-restore-')
  const users=[0,1].map(i=>({name:'J'+i,skin:i,key:crypto.randomUUID()}))
  const g=start(users,Date.now()-40000,{buy:20000})
+ delete g.levelMs
+ g.disconnectPauseUntil=Date.now()+999999
  const file=dir+'/9999.json',code='9999'
  fs.writeFileSync(file,JSON.stringify({users,code,chat:[],g,delay:0,saved:Date.now()-90000000}))
+ const original=fs.readFileSync(file)
  const damaged=JSON.stringify({code:'9998',users,chat:[],g:{...g,ps:[]}})
  fs.writeFileSync(dir+'/9998.json',damaged)
  const child=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:18978,DATA_DIR:dir}})
@@ -22,8 +25,13 @@ test('serveur restauré sans clients, expiration et diffusion en lecture seule',
  await sleep(350)
  assert.equal(fs.readFileSync(dir+"/9998.json","utf8"),damaged)
  assert.equal((await fetch("http://127.0.0.1:18978/ready")).status,503)
+ assert.deepEqual(fs.readFileSync(dir+'/avant-saphir-v1/9999.json'),original)
+ assert.equal(fs.readFileSync(dir+'/avant-saphir-v1/9998.json','utf8'),damaged)
+ assert.equal((await fetch('http://127.0.0.1:18978/avant-saphir-v1/9999.json')).status,404)
  const saved=JSON.parse(fs.readFileSync(file))
  assert.equal(saved.g.phase,'pause')
+ assert.equal(saved.g.levelMs,240000)
+ assert.ok(!('disconnectPauseUntil' in saved.g))
  assert.equal(saved.g.ps[g.turn].fold,true)
  assert.equal(saved.g.seq,g.seq+1)
  assert.equal(saved.g.ps.reduce((s,p)=>s+p.stack,0),40000)

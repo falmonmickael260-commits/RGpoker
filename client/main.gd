@@ -978,6 +978,10 @@ func _process(delta):
  if pending_bet and now>=bet_sync_at and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
   send({"a":"state"})
   bet_sync_at=now+3000
+  if now-int(pending_bet.get("sent_at",now))>=12000:
+   pending_bet={}
+   update_bet_controls()
+   toast("Réponse retardée • vérification de la mise")
  # An outstanding ping is never overwritten by another ping. A single slow
  # response must not be interpreted as a lost connection or a false RTT.
  if token and not authenticating and ws.get_ready_state()==WebSocketPeer.STATE_OPEN:
@@ -1471,7 +1475,7 @@ func bet_move(a,n,game_id,seq):
  if not send({"a":a,"actionId":action_id,"n":n,"seq":seq,"id":game_id}):
   toast("Connexion interrompue, réessaie")
   return
- pending_bet={"actionId":action_id,"id":game_id,"seq":seq}
+ pending_bet={"actionId":action_id,"id":game_id,"seq":seq,"sent_at":Time.get_ticks_msec()}
  bet_sync_at=Time.get_ticks_msec()+2500
  update_bet_controls()
 
@@ -2120,17 +2124,22 @@ func manage():
  btn("Tour %d s"%(state.turnMs/1000),x+475,y+228,250,73,cycle_timer.bind(false),false,23)
  btn("Réserve %d s"%(state.bankMs/1000),x+736,y+228,280,73,cycle_timer.bind(true),false,23)
  if selected_guest!="":
-  var users=state.users.filter(func(u):return u.seat==selected_guest)
+  var users=state.users.filter(func(u):return u.seat==selected_guest and not u.ready)
   if users:
-   txt("Retirer "+users[0].name+" et verrouiller les entrées ?",x+30,y+323,986,78,26)
+   txt("Retirer "+users[0].name+" du salon ?",x+30,y+323,986,78,26)
    btn("Annuler",x+125,y+427,350,85,select_guest.bind(""),false,24)
    btn("Retirer",x+565,y+427,350,85,remove_guest,true,24)
    return
- txt("Retirer un invité avant le départ",x+20,y+306,658,47,21,GOLD)
- var offset=page_start(maxi(1,state.users.size()-1),x+755,y+302,9)
- for j in mini(9,state.users.size()-1-offset):
-  var guest=state.users[offset+j+1]
-  btn(guest.name,x+22+j%3*336,y+355+int(j/3)*72,328,66,select_guest.bind(guest.seat),false,23)
+ txt("Invités pas encore prêts",x+20,y+306,658,47,21,GOLD)
+ var inactive=state.users.slice(1).filter(func(u):return not u.ready)
+ if inactive.is_empty():
+  txt("Tous les invités sont prêts",x+22,y+365,1002,64,23,DIM)
+  return
+ var offset=page_start(inactive.size(),x+755,y+302,9)
+ for j in mini(9,inactive.size()-offset):
+  var guest=inactive[offset+j]
+  var status="Pas prêt" if guest.on else "Hors ligne"
+  btn(guest.name+"  ·  "+status,x+22+j%3*336,y+355+int(j/3)*72,328,66,select_guest.bind(guest.seat),false,19)
 
 func select_guest(id):
  selected_guest=id

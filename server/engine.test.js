@@ -172,7 +172,10 @@ test('nouveaux paramètres et reprise des anciens niveaux',()=>{
  deal(g,239999);a.equal(g.level,0)
  deal(g,240000);a.equal(g.level,1)
  delete g.levelMs
+ deal(g,240000);a.equal(g.level,1)
+ g.levelMs=420000
  deal(g,240000);a.equal(g.level,0)
+ deal(g,420000);a.equal(g.level,1)
 })
 test('réserve manuelle, reliquat et expiration sans pause',()=>{
  const g=game([{},{}],0,{turnMs:15000})

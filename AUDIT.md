@@ -12,3 +12,6 @@ Sauvegarde Git complète vérifiée par git bundle verify dans /workspace/origin
 
 ## 2 — Moteur et déconnexions
 server/engine.js, server/server.js, client/main.gd, README et tests associés. Nouveaux salons à 20 000 et 4 minutes, anciens paramètres préservés. Les délais continuent sans connexion. Archivage au lieu de la suppression des salons fermés. 24 tests Node réussis dont reprise serveur, double clic, confidentialité, niveaux et pots. Bascule radio réelle non testée.
+
+## 3 — Réseau
+server/server.js, server/network.test.js et client/main.gd. Identifiant tournoi + séquence vérifié, confirmation privée persistée, compatibilité anciens clients. Protection des codes de salons inactifs, refus structurés, contrôle de saturation, /ready distinct de /health. 24 tests Node réussis. Écritures synchrones encore présentes.

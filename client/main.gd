@@ -730,7 +730,7 @@ func _process(_delta):
    pending={}
    attempts=0
    received_state=true
-   if pending_bet and (was_authenticating or msg.get("stateReply",false) or not msg.has("g") or msg.g.id!=pending_bet.id or msg.g.seq!=pending_bet.seq):
+   if pending_bet and (was_authenticating or (msg.has("ack") and msg.ack==pending_bet.get("actionId")) or msg.get("stateReply",false) or not msg.has("g") or msg.g.id!=pending_bet.id or msg.g.seq!=pending_bet.seq):
     pending_bet={}
     bet_sync_at=0
    # Only compare visible fields. Clock and acknowledgement packets alone
@@ -1108,10 +1108,11 @@ func bet_move(a,n,game_id,seq):
  var l=g.legal
  if a=="raise" and (not l.raise or n<l.min or n>l.max): return
  if (a=="call" and not l.call) or (a=="check" and l.call): return
- if not send({"a":a,"n":n,"seq":seq,"id":game_id}):
+ var action_id=g.legal.get("actionId",game_id+":"+str(int(seq)))
+ if not send({"a":a,"actionId":action_id,"n":n,"seq":seq,"id":game_id}):
   toast("Connexion interrompue, réessaie")
   return
- pending_bet={"id":game_id,"seq":seq}
+ pending_bet={"actionId":action_id,"id":game_id,"seq":seq}
  bet_sync_at=Time.get_ticks_msec()+2500
  update_bet_controls()
 

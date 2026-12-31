@@ -77,7 +77,7 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  // A stale action sends an authoritative state back, rather than leaving
  // the player looking at the old turn. Repeated bets can never debit twice.
  const turn=c[0].s.g.turn, bettor=c[turn],before=bettor.s.g
- const raise={a:'raise',n:before.legal.min,id:before.id,seq:before.seq}
+ const raise={actionId:before.legal.actionId,a:'raise',n:before.legal.min,id:before.id,seq:before.seq}
  assert.ok(before.legal.raise)
  bettor.error=null
  bettor.put({...raise,seq:before.seq-1})
@@ -90,6 +90,7 @@ test('10 clients, reprise, propriétaire exclusif, confidentialité, tournoi',as
  bettor.put(raise)
  await wait(()=>bettor.error&&bettor.s.stateReply&&c.every(w=>w.s.g.seq>before.seq))
  assert.notEqual(bettor.s.g.turn,turn)
+ assert.equal(bettor.s.ack,before.id+':'+before.seq)
  assert.equal(bettor.s.g.ps[turn].stack,oldStack-(raise.n-oldBet))
  const snapshots=bettor.snapshots
  bettor.put({a:'state'})

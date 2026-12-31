@@ -10,6 +10,7 @@ const signature=r=>crypto.createHmac('sha256',ownerKey).update(r.code+':'+r.user
 const owned=r=>enabled&&r.host===0&&r.ownerProof===signature(r)
 const rooms=new Map(),peers=new Map(),rates=new Map()
 const LOBBY_RECONNECT_MS=10*60*1000
+const unavailable=new Set()
 const unreadableCodes=new Set()
 for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.test(x))){
  let r
@@ -18,12 +19,13 @@ for(const file of fs.readdirSync(dir).filter(x=>/^(?:\d{4}|[A-Z2-9]{6})\.json$/.
   if(!r||!Array.isArray(r.users)||!r.users.length||!r.users.every(u=>u&&typeof u.key==='string')||!Array.isArray(r.chat)||r.code+'.json'!==file)throw Error('Invalid room')
  }catch(e){unreadableCodes.add(file.slice(0,-5));console.warn('Salon illisible, conservé sur disque:',file,e.message);continue}
  // Old rooms may finish their current tournament but cannot start another.
- if(!owned(r)&&!r.g)continue
+ if(!owned(r)&&!r.g){unavailable.add(r.code);continue}
  for(const u of r.users){u.off=Date.now();u.seat??=crypto.randomUUID()}
  rooms.set(r.code,r)
 }
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
 const online=u=>peers.get(u.key)?.readyState===1
+const actionId=g=>g.id+":"+g.seq
 function snapshot(r,i){
  const g=r.g, now=Date.now()
  const s={now,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
@@ -32,10 +34,11 @@ function snapshot(r,i){
  const reveal=g.phase!=='play'&&ps.filter(p=>!p.fold).length>1
  const level=(g.first||0)+Math.floor(((g.paused||now)-g.start)/(g.levelMs||420000))
  const mine=ps[i]
+ s.ack=r.users[i].ack
  const current=mine&&!mine.fold&&g.board.length>=3?best([...mine.cards,...g.board]):null
  s.g={...state,current,ps:ps.map(p=>({...p,cards:p.i===i||reveal&&!p.fold?p.cards:[]})),
   next:blind(level+1),levelNow:level,change:g.start+(level-(g.first||0)+1)*(g.levelMs||420000),
-  pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?legal(g):null}
+  pending:blind(level),pots:pots(ps).map(p=>p.size),legal:!g.paused&&i===g.turn?{...legal(g),actionId:actionId(g)}:null}
  return s
 }
 function sync(r){
@@ -59,11 +62,16 @@ function archive(r){
 function code(){
  let c
  do c=String(crypto.randomInt(10000)).padStart(4,'0')
- while(rooms.has(c)||unreadableCodes.has(c))
+ while(unavailable.has(c)||rooms.has(c)||unreadableCodes.has(c))
  return c
 }
 const httpd=http.createServer((req,res)=>{
  const path=req.url.split('?')[0]
+ if(path==='/ready'){
+  const ready=!unreadableCodes.size
+  res.writeHead(ready?200:503,{'Content-Type':'application/json'})
+  return res.end(JSON.stringify({ready}))
+ }
  if(path==='/health')return res.end('Royale OK')
  const file=path==='/'?'index.html':path.slice(1)
  if(!/^index[.][a-zA-Z0-9.]+$/.test(file)||!fs.existsSync('web/'+file)){res.writeHead(404);return res.end()}
@@ -88,7 +96,7 @@ wss.on('connection',(w,req)=>{
  let r,u
  const authTimer=setTimeout(()=>{if(!u)w.terminate()},15000)
  w.once('close',()=>clearTimeout(authTimer))
- const error=message=>{console.warn('Refus',message);w.send(JSON.stringify({error:message}))}
+ const error=message=>{console.warn(JSON.stringify({event:'rejected',message}));w.send(JSON.stringify({error:message}))}
  w.lastSeen=Date.now();w.on('pong',()=>w.lastSeen=Date.now());w.on('error',e=>console.error(e.message))
  w.on('message',raw=>{
   w.lastSeen=Date.now()
@@ -129,6 +137,7 @@ wss.on('connection',(w,req)=>{
   if(peers.get(u.key)!==w)return
   if(r.g&&clearLegacyBreak(r.g,Date.now()))sync(r)
   const i=r.users.indexOf(u)
+  if(w.bufferedAmount>524288)return w.terminate()
   if(a==='state')return w.send(JSON.stringify({...snapshot(r,i),stateReply:true}))
   if(a==='ping'){
    // Always acknowledge the heartbeat, including when a blind update is due.
@@ -179,13 +188,13 @@ wss.on('connection',(w,req)=>{
     r.chat=[];sync(r)
    }
    return w.close()
-  }else if(!r.g||r.g.id!==m.id||!act(r.g,i,m.seq,a,m.n)){
+  }else if(!r.g||r.g.id!==m.id||(m.actionId!==undefined&&m.actionId!==actionId(r.g))||!act(r.g,i,m.seq,a,m.n)){
    // A delayed or invalid bet must not leave the client on a stale turn.
    // State and deadline are authoritative; never execute the same sequence twice.
    if(r.g&&tick(r.g,Date.now()))sync(r)
    w.send(JSON.stringify({...snapshot(r,i),stateReply:true}))
    return error('Action refusée • table resynchronisée')
-  }
+  }else u.ack=m.id+':'+m.seq
   sync(r)
  })
  w.on('close',()=>{

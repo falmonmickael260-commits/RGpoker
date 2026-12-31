@@ -1,6 +1,6 @@
 # Royale • RGpoker
 
-Texas Hold’em No Limit privé pour 2 à 100 inscrits sur une ou plusieurs tables (capacité de production à qualifier). Uniquement des jetons fictifs. Client Godot 4.4.1 en GDScript et serveur autoritaire Node.js 24. La version Web compilée se trouve dans `server/web`. Le serveur diffuse le jeu et les WebSockets sur le même port.
+Texas Hold’em No Limit privé pour 2 à 100 inscrits sur une ou plusieurs tables de 10 joueurs maximum (capacité de production à qualifier). Uniquement des jetons fictifs. Client Godot 4.4.1 en GDScript et serveur autoritaire Node.js 24. La version Web compilée se trouve dans `server/web`. Le serveur diffuse le jeu et les WebSockets sur le même port.
 
 ## Accès du propriétaire
 

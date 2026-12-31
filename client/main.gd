@@ -502,7 +502,7 @@ func menu(page="home"):
   btn("Audio   ·   "+TRACKS[track],380,722,396,68,cycle_track.bind(url),false,22)
   btn("Enregistrer",824,722,396,68,func(): set_url(url.text),true)
  else:
-  var lines = ["Même capital pour tous, 20 000 par défaut. Recaves selon le salon.","Blindes toutes les 4 min par défaut.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","À expiration du délai, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
+  var lines = ["10 joueurs maximum par table. Capital de départ de 20 000 par défaut.","Blindes toutes les 4 min par défaut. Recaves selon le salon.","Deux cartes privées, puis cinq communes en trois étapes (3, 1, 1).","À chaque tour, suivez, relancez ou couchez-vous. Sans mise, passez la parole.","À expiration du délai, parole automatique si possible, sinon abandon de la main.","Une relance doit au moins égaler la dernière hausse complète, sauf tapis.","À tapis, vous ne pouvez gagner que les parts couvertes par votre mise.","La meilleure main de cinq cartes gagne. Les égalités partagent le pot.","De la plus forte à la plus faible","Quinte flush royale • Quinte flush • Carré • Full • Couleur","Quinte • Brelan • Double paire • Paire • Carte haute","Le dernier joueur en possession de jetons remporte le tournoi."]
   for j in lines.size(): txt(lines[j],215,178+51*j,1170,48,23,GOLD if j in [8,11] else IVORY)
 
 # Use a real HTML input for entry and profile fields on Web. Unlike the
@@ -1679,7 +1679,7 @@ func club_home():
   ornament(["sliders","book","expand"][j],13,12,26,26,GOLD,b)
   txt(["Paramètres","Règles du poker","Plein écran"][j],59,0,285,50,23,IVORY,false,b).horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
   txt("›",350,0,38,47,32,GOLD,false,b)
- txt("2 à 100 joueurs    •    Jetons fictifs",731,579,394,29,18,DIM)
+ txt("10 max. par table    •    Jetons fictifs",731,579,394,29,18,DIM)
  if quality:
   frame.modulate.a=.4
   frame.create_tween().tween_property(frame,"modulate:a",1,.32)
@@ -2011,9 +2011,11 @@ func lobby_tools(x,y,w,h):
  var small=[10,20,30,50][int(state.get("first",0))]
  var caption="%s · %d · %d/%d"%[state.rules.mode,state.buy,small,2*small]
  btn("Profil",24 if compact else 370,19 if compact else 113,120 if compact else 150,77 if compact else 42,toggle_drawer.bind("career"),false,20)
- var title="Entrées fermées" if state.get("locked",false) else "%d / %d joueurs"%[state.users.size(),state.capacity]
+ var seats=2 if state.rules.mode=="Heads-up" else state.cap
+ var count="%d/%d   ·   %d/table"%[state.users.size(),state.capacity,seats]
+ var title="Entrées fermées" if state.get("locked",false) else count
  if state.me==state.host:
-  btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + "%d / %d"%[state.users.size(),state.capacity]+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
+  btn(("Gérer   •   " if not state.get("locked",false) else "Fermé   •   ") + count+"\n"+caption,x,y,w,h,toggle_drawer.bind("manage"),drawer=="manage",21)
  else:
   btn(title+"\n"+caption,x,y,w,h,toggle_drawer.bind("formats"),false,18)
 
@@ -2066,7 +2068,7 @@ func format_panel():
   b.disabled=state.me!=state.host or (j==4 and state.users.size()>2)
  var host=state.me==state.host
  var freeze=o.mode=="Freezeout"
- var labels=["Places   %d"%(2 if o.mode=="Heads-up" else state.cap),"Niveaux   %d min"%(o.levelMs/60000),"Capital   %d"%state.buy,"Recaves   "+("∞" if o.rebuys<0 else str(int(o.rebuys))),"Add-on   "+("Oui" if o.addon else "Non"),"Retard   %d min"%o.late,"Feutre   "+("Libre" if o.theme<0 else FABRICS[o.theme])]
+ var labels=["Places par table   ·   %d"%(2 if o.mode=="Heads-up" else state.cap),"Niveaux   %d min"%(o.levelMs/60000),"Capital   %d"%state.buy,"Recaves   "+("∞" if o.rebuys<0 else str(int(o.rebuys))),"Add-on   "+("Oui" if o.addon else "Non"),"Retard   %d min"%o.late,"Feutre   "+("Libre" if o.theme<0 else FABRICS[o.theme])]
  var callbacks=[cycle_cap,next_rule.bind("levelMs",[60000,120000,240000,360000,600000]),next_rule.bind("buy",[5000,10000,20000,50000]),next_rule.bind("rebuys",[0,1,2,3,-1]),change_rule.bind("addon",not o.addon),next_rule.bind("late",[0,5,10,20]),next_rule.bind("theme",[-1,0,1,2])]
  for j in labels.size():
   var b=btn(labels[j],x+18+352*(j%3),y+250+int(j/3)*85,340,76,callbacks[j],false,22)

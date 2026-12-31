@@ -1,7 +1,7 @@
 const fs=require('node:fs'),crypto=require('node:crypto'),http=require('node:http')
 const {observe,stream}=require('./public')
 const {WebSocketServer}=require('ws')
-const {options,capacity,validate}=require("./options")
+const {MAX_SEATS,tableSeats,options,capacity,validate}=require("./options")
 const {extras,lateOpen,start,step,locate,ranking,toggle,play}=require('./tournament')
 const {legal,pots,blind,best,clearLegacyBreak}=require('./engine')
 const dir=process.env.DATA_DIR||'./data'
@@ -28,7 +28,7 @@ function verifySavedGame(r){
  }
  for(const g of t.tables||[t]){
   if(!['play','pause','runout','end'].includes(g.phase)||!Array.isArray(g.deck)||!Array.isArray(g.board)||
-     !Number.isSafeInteger(g.seq)||!Number.isFinite(g.until)||!Array.isArray(g.ps)||g.ps.length<2||g.ps.length>10||
+     !Number.isSafeInteger(g.seq)||!Number.isFinite(g.until)||!Array.isArray(g.ps)||g.ps.length<2||g.ps.length>MAX_SEATS||
      g.phase==='play'&&!g.ps[g.turn])throw Error('Table incohérente')
   let pool=0
   const cards=[...g.deck,...g.board]
@@ -73,7 +73,7 @@ const online=u=>peers.get(u.key)?.readyState===1
 const actionId=g=>g.id+":"+g.seq
 function snapshot(r,i){
  const uid=i,[g,seat]=locate(r.g,i),now=Date.now()
- const s={now,launchAt:r.launchAt,profile:profiles.view(r.users[i]),rules:options(r),capacity:capacity(r),delay:r.delay??-1,cap:r.cap||10,turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
+ const s={now,launchAt:r.launchAt,profile:profiles.view(r.users[i]),rules:options(r),capacity:capacity(r),delay:r.delay??-1,cap:tableSeats(r.cap),turnMs:r.turnMs??30000,bankMs:r.bankMs??30000,locked:!!r.locked,buy:r.buy||10000,first:r.first||0,code:r.code,host:owned(r)?0:-1,me:i,chat:r.chat,users:r.users.map(({name,skin,ready},j)=>({name,skin,ready,on:online(r.users[j]),seat:r.users[j].seat}))}
  if(i===0&&owned(r)&&r.g){
   s.monitor=(r.g.tables||[r.g]).map((g,j)=>({
    table:j+1,phase:g.phase,until:g.until,actor:g.ps[g.turn]?.name||'—',
@@ -313,12 +313,11 @@ wss.on('connection',(w,req)=>{
     if(![-1,0,15,30].includes(m.delay))return error('Délai invalide')
 
    }
-   const cap=m.cap??r.cap??10
-   if(![4,6,8,10].includes(cap))return error("Capacité invalide")
+   const cap=m.cap??tableSeats(r.cap)
    const turnMs=m.turnMs??r.turnMs??30000,bankMs=m.bankMs??r.bankMs??30000
    if(![15000,30000,45000,60000].includes(turnMs)||![0,15000,30000,60000].includes(bankMs))return error('Durées invalides')
    if(m.delay!==undefined)r.delay=m.delay<0?null:m.delay
-   if(JSON.stringify(rules)!==JSON.stringify(options(r))||priorDelay!==r.delay||cap!==(r.cap??10)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
+   if(JSON.stringify(rules)!==JSON.stringify(options(r))||priorDelay!==r.delay||cap!==tableSeats(r.cap)||turnMs!==(r.turnMs??30000)||bankMs!==(r.bankMs??30000)||m.buy!==(r.buy||10000)||m.first!==(r.first||0)){
     r.users.forEach(x=>x.ready=false)
     r.rules=rules;r.cap=cap;r.turnMs=turnMs;r.bankMs=bankMs;r.buy=m.buy;r.first=m.first
     note(r,'Nouveaux réglages • confirmez à nouveau')

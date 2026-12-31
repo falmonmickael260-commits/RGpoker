@@ -1,3 +1,4 @@
+const {MAX_SEATS}=require('./options')
 const {randomInt}=require('node:crypto')
 const {odds}=require('./equity')
 const ranks='23456789TJQKA', names=['Carte haute','Paire','Double paire','Brelan','Quinte','Couleur','Full','Carré','Quinte flush','Quinte flush royale']
@@ -50,6 +51,7 @@ function pay(p,n){
 const active=p=>!p.fold&&p.stack>0
 function deal(g,now){
  const {ps}=g
+ if(ps.length>MAX_SEATS)throw new RangeError('Trop de joueurs à la table')
  delete g.equity;delete g.win;delete g.tie;delete g.cases
  g.level=(g.first||0)+Math.floor((now-g.start)/(g.levelMs||420000))
  g.bb=2*blind(g.level)

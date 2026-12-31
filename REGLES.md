@@ -6,6 +6,7 @@ Le tournoi se joue en **Texas Hold’em No Limit**, avec des jetons fictifs. L�
 
 | Réglage initial | Valeur |
 |---|---|
+| Places par table | 10 maximum, avec répartition automatique au-delà en tournoi multitable |
 | Capital par joueur | 20 000 jetons |
 | Blindes | 10/20, puis 20/40, 30/60, 50/100… |
 | Durée d’un niveau | 4 minutes, nouveau montant à la main suivante |

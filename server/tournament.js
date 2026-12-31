@@ -1,3 +1,4 @@
+const {tableSeats}=require('./options')
 const {randomUUID,randomInt}=require('node:crypto')
 const {player,game,deal,tick,pause,act}=require('./engine')
 const finished=g=>['pause','end'].includes(g.phase)
@@ -10,7 +11,7 @@ function locate(t,uid){
  return [null,-1]
 }
 function start(users,now,opts){
- const cap=opts.cap||10
+ const cap=tableSeats(opts.cap)
  if(users.length<=cap&&!opts.late&&!opts.rebuys&&!opts.addon)return {...game(users,now,opts),id:randomUUID()}
  const t={opts,waiting:[],tables:[],cap,id:randomUUID(),seq:0,start:now,phase:'multi',out:[],pool:users.length*opts.buy}
  const entries=users.map(({name,skin},uid)=>({name,skin,uid}))
@@ -91,7 +92,7 @@ function regroup(t,now){
   t.tables=[];t.phase='end';t.seq++
   return
  }
- const n=Math.ceil(remaining/t.cap)
+ const n=Math.ceil(remaining/tableSeats(t.cap))
  while(t.tables.length<n){
   const base=t.tables[0]
   t.tables.push({ps:[],buy:base.buy,turnMs:base.turnMs,first:base.first,mode:base.mode,levelMs:base.levelMs,start:t.start,hand:base.hand,seq:0,d:0,bbSeat:0})

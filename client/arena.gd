@@ -236,7 +236,7 @@ func draw_seat(p,slot,mine):
     if compact and not vertical:card.scale.y=1.06
    if p.fold:card.modulate=Color("858880")
    else:app.motion.pocket(app,card,c,local_point(deck_center),deck_width/app.ui.scale.x,p.i,j)
- if g.d==p.i or g.sbSeat==p.i or g.bbSeat==p.i:
+ if g.d==p.i or (g.get("rule")!="Bomb Pot" and (g.sbSeat==p.i or g.bbSeat==p.i)):
   var role="D" if g.d==p.i else ("PB" if g.sbSeat==p.i else "GB")
   var color=GOLD if role=="D" else (Color("a8dcff") if role=="PB" else Color("f89977"))
   var dx=x-121

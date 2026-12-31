@@ -33,6 +33,13 @@ var haptics=true
 var track=0
 var ambient=0.25
 const TRACKS=["Casino","Minuit jazz","Salle","Silence"]
+const VARIANTS={
+ "No Limit":"Mise libre jusqu’au tapis, dans les limites de relance.",
+ "Pot Limit":"La relance maximale vaut le pot après avoir suivi.",
+ "Tapis ou Fold":"Fais tapis ou couche-toi. Suivi possible si la relance est fermée.",
+ "Bomb Pot":"Chacun paie 1 grosse blinde. On commence au flop.",
+ "Mix":"Une main de No Limit, une de Pot Limit, puis une de Bomb Pot."
+}
 const MODES=["Classique","Turbo","Hyper Turbo","Deep Stack","Heads-up","Bounty","Freezeout","Sit & Go"]
 var selected_guest=""
 var warned=false
@@ -667,7 +674,8 @@ func spectator():
  btn("‹",x+12,y+12,94,66,change_channel.bind(-1))
  btn("›",x+370,y+12,94,66,change_channel.bind(1))
  txt("Table %d / %d"%[channel+1,feed.watch.size()],x+106,y+12,264,66,27,GOLD)
- txt("Main %d   ·   %d / %d   ·   %d s"%[t.hand,t.bb/2,t.bb,feed.delay],x+470,y+12,480,66,22)
+ var stakes="Ante %d"%t.bb if t.get("rule")=="Bomb Pot" else "%d / %d"%[t.bb/2,t.bb]
+ txt("N°%d  ·  %s  ·  %s  ·  %d s"%[t.hand,t.get("rule","No Limit"),stakes,feed.delay],x+470,y+12,480,66,20)
  for j in t.players.size():
   var p=t.players[j]
   txt("%s    %d    %s  %d"%[p.name,p.stack,p.status,p.bet],x+10,y+92+j*51,540,49,21,GOLD if j==t.turn else (DIM if p.fold else IVORY))
@@ -1029,6 +1037,10 @@ func _process(delta):
   var t=g.get("paused",state.now+now-sync_time)
   var wait_ms=g.change-t
   clock_label.text="Niv. %d    %d / %d    →    %d / %d    %s" %[g.level+1,g.bb/2,g.bb,g.pending if g.levelNow>g.level else g.next,2*(g.pending if g.levelNow>g.level else g.next),duration(wait_ms) if g.levelNow==g.level else "main suivante"]
+  if g.get("rule","No Limit")!="No Limit" or g.get("variant")=="Mix":
+   var stakes="Ante %d"%g.bb if g.rule=="Bomb Pot" else "%d / %d"%[g.bb/2,g.bb]
+   var next_level=2*(g.pending if g.levelNow>g.level else g.next)
+   clock_label.text="%s   ·   %s   →   %d   ·   %s"%[g.rule,stakes,next_level,duration(wait_ms) if g.levelNow==g.level else "après"]
   if is_instance_valid(action_time):
    var remains=g.until-t
    action_time.text=duration(remains)
@@ -1126,6 +1138,7 @@ func lobby():
  chat(110)
  if drawer=="manage": manage()
  elif drawer=="formats": format_panel()
+ elif drawer=="variants": variant_panel()
  elif drawer=="career": career_panel()
 
 func copy_code():
@@ -1444,7 +1457,8 @@ func seat(g,p,x,y,mine,changed,reveal,lit):
   tw.tween_callback(back.queue_free)
  var bg=Color("184537f9") if active else Color("091419fa")
  panel(x-106,y+110,212,80,bg,GOLD if active or winner else Color("796343"))
- var role=("D " if g.d==p.i else "")+("PB" if g.sbSeat==p.i else ("GB" if g.bbSeat==p.i else ""))
+ var role="D " if g.d==p.i else ""
+ if g.get("rule")!="Bomb Pot": role+=("PB" if g.sbSeat==p.i else ("GB" if g.bbSeat==p.i else ""))
  txt(p.name+" "+role,x-103,y+111,206,27,16,GOLD if active else IVORY)
  txt("%d   •   %d mis"%[p.stack,p.bet],x-103,y+137,206,25,16,MINT)
  var status=p.status if on else "Hors ligne"
@@ -1470,7 +1484,7 @@ func bet_move(a,n,game_id,seq):
  if g.id!=game_id or g.seq!=seq or not g.legal or g.phase!="play": return
  var l=g.legal
  if a=="raise" and (not l.raise or n<l.min or n>l.max): return
- if (a=="call" and not l.call) or (a=="check" and l.call): return
+ if (a=="call" and (not l.call or l.get("shoveOnly",false))) or (a=="check" and l.call): return
  var action_id=g.legal.get("actionId",game_id+":"+str(int(seq)))
  if not send({"a":a,"actionId":action_id,"n":n,"seq":seq,"id":game_id}):
   toast("Connexion interrompue, réessaie")
@@ -1533,8 +1547,32 @@ func prepare_controls(g,y):
  var keys=["fold","call" if due else "check","auto"]
  var titles=["Se coucher","Suivre %d"%due if due else "Parole","Parole ou fold"]
  txt("À "+g.ps[g.turn].name+" de jouer",25,y,303,85,21,GOLD)
- for j in 3:
+ if g.get("rule")=="Tapis ou Fold" and due:
+  keys.remove_at(1)
+  titles.remove_at(1)
+ for j in keys.size():
   btn(titles[j],338+j*280,y,268,85,plan_action.bind(keys[j],due),planned.get("key")==keys[j],22)
+ return true
+
+func push_controls(g):
+ if g.get("rule")!="Tapis ou Fold":return false
+ var l=g.legal
+ var p=g.ps[state.me]
+ var y=1950 if upright else (545 if compact else 778)
+ var h=204 if upright else (98 if compact else 79)
+ var size=42 if upright else 27
+ var has_bank=p.get("bank",0)>0
+ var label="Tapis   %d"%l.max
+ var action="raise"
+ if not l.raise:
+  action="call" if l.call else "check"
+  label=("Suivre   %d"%l.call if l.call<p.stack else "Tapis   %d"%l.call) if l.call else "Parole"
+ if upright:
+  txt("Tapis ou Fold   ·   Engagé %d   ·   À suivre %d"%[p.bet,l.call],20,1794,1160,105,38,GOLD)
+ bet_button("Se coucher",28,y,340,h,bet_move.bind("fold",0,g.id,g.seq),false,size)
+ bet_button(label,387,y,495 if has_bank else 783,h,bet_move.bind(action,int(l.max) if action=="raise" else 0,g.id,g.seq),true,size)
+ if has_bank:
+  bet_button("+ %d s"%ceili(p.bank/1000.0),901,y,269,h,bet_move.bind("bank",0,g.id,g.seq),false,size)
  return true
 
 func bank_control(g,x,y,h):
@@ -1586,6 +1624,7 @@ func controls(g,total,changed):
   txt(s,38,765,1120,95,21,GOLD,true)
   return
  var l=g.legal
+ if push_controls(g):return
  var bank=bank_control(g,39,818,48)
  bet_button("Se coucher",39,765 if bank else 778,180,48 if bank else 79,bet_move.bind("fold",0,g.id,g.seq))
  bet_button("Suivre %d"%l.call if l.call else "Parole",231,778,205,79,bet_move.bind("call" if l.call else "check",0,g.id,g.seq),true)
@@ -1738,7 +1777,9 @@ func portrait_table(g,changed,reveal):
    else: panel(141+j*187,1264,162,228,Color("0c3b32"),Color("a58a55"))
   old_board=g.board.size()
  finish(panel(0,1758,1200,522,INK,Color.TRANSPARENT,0),"111c32","05090f")
- if g.legal:
+ if g.legal and push_controls(g):
+  pass
+ elif g.legal:
   var l=g.legal
   var p=g.ps[state.me]
   txt("Engagé %d   ·   À suivre %d   ·   Minimum %s"%[p.bet,l.call,str(int(l.min)) if l.raise else "—"],30,1763,1140,68,34,MINT)
@@ -1774,8 +1815,14 @@ func portrait_table(g,changed,reveal):
 func shortcuts(g,total,slider,x,y,spacing,h,font):
  var l=g.legal
  var amounts=[l.min,2*g.bb,3*g.bb,g.price+floor((total+l.call)*.5),g.price+total+l.call,l.max]
+ var labels=["Min","2 BB","3 BB","½ pot","Pot","Tapis"]
+ var p=g.ps[state.me]
+ if l.max<p.stack+p.bet:
+  labels[4]="¾ pot"
+  amounts[4]=g.price+floor((total+l.call)*.75)
+  labels[5]="Pot"
  for j in 6:
-  bet_button(["Min","2 BB","3 BB","½ pot","Pot","Tapis"][j],x+j*spacing,y,spacing-5,h,slider.set_value.bind(clamp(amounts[j],l.min,l.max)),false,font)
+  bet_button(labels[j],x+j*spacing,y,spacing-5,h,slider.set_value.bind(clamp(amounts[j],l.min,l.max)),false,font)
 
 func club_table(g,changed,reveal):
  var outer=ui
@@ -1870,7 +1917,8 @@ func compact_seat(g,p,x,y,mine,reveal,lit):
   face.rotation=-.09 if winner else .075
   face.create_tween().tween_property(face,"rotation",0,.45).set_trans(Tween.TRANS_SINE)
  if p.fold: face.modulate=Color("85878c")
- var role=("D " if g.d==p.i else "")+("PB" if g.sbSeat==p.i else ("GB" if g.bbSeat==p.i else ""))
+ var role="D " if g.d==p.i else ""
+ if g.get("rule")!="Bomb Pot": role+=("PB" if g.sbSeat==p.i else ("GB" if g.bbSeat==p.i else ""))
  var tx=left+82
  var tw=157 if mine else 174
  txt(p.name,tx,y+1,tw,27,21,GOLD if active else IVORY)
@@ -1909,6 +1957,7 @@ func compact_controls(g,total,changed):
    s="   /   ".join(g.result.map(func(r):return g.ps[r.i].name+" +%d"%r.amount))
   txt(s,14,542,1170,100,24,GOLD,true)
   return
+ if push_controls(g):return
  var bank=bank_control(g,13,596,54)
  bet_button("Se coucher",13,536 if bank else 545,182,54 if bank else 98,bet_move.bind("fold",0,g.id,g.seq),false,25)
  bet_button("Suivre %d"%l.call if l.call else "Parole",202,545,223,98,bet_move.bind("call" if l.call else "check",0,g.id,g.seq),true,25)
@@ -1969,6 +2018,7 @@ func compact_lobby():
  if drawer=="chat": compact_chat()
  if drawer=="manage": manage()
  elif drawer=="formats": format_panel()
+ elif drawer=="variants": variant_panel()
  elif drawer=="career": career_panel()
 
 func fullscreen_button(x,y):
@@ -2015,6 +2065,8 @@ func lobby_tools(x,y,w,h):
  var small=[10,20,30,50][int(state.get("first",0))]
  var caption="%s · %d · %d/%d"%[state.rules.mode,state.buy,small,2*small]
  btn("Profil",24 if compact else 370,19 if compact else 113,120 if compact else 150,77 if compact else 42,toggle_drawer.bind("career"),false,20)
+ if state.rules.get("variant","No Limit")!="No Limit":
+  caption=state.rules.mode+"  ·  "+state.rules.variant
  var seats=2 if state.rules.mode=="Heads-up" else state.cap
  var count="%d/%d   ·   %d/table"%[state.users.size(),state.capacity,seats]
  var title="Entrées fermées" if state.get("locked",false) else count
@@ -2058,6 +2110,29 @@ func next_rule(key,values):
  var current=state.get(key,state.rules.get(key))
  change_rule(key,values[(values.find(int(current))+1)%values.size()])
 
+func variant_panel():
+ var x=logical.x/2-545
+ var y=logical.y/2-306
+ var shield=panel(0,0,logical.x,logical.y,Color("000910df"))
+ shield.mouse_filter=Control.MOUSE_FILTER_STOP
+ finish(panel(x,y,1090,612,INK,GOLD,24),"142948","050c18")
+ txt("Variantes de Hold’em",x+22,y+9,688,70,34,GOLD,true)
+ enamel(btn("Retour",x+816,y+12,255,62,toggle_drawer.bind("formats"),false,23),"slate")
+ var host=state.me==state.host
+ var j=0
+ for key in VARIANTS:
+  var active=state.rules.get("variant","No Limit")==key
+  var top=y+91+j*91
+  var b=btn(key,x+23,top,280,78,change_rule.bind("variant",key),active,25)
+  enamel(b,"gold" if active else "slate")
+  b.disabled=not host
+  if not host:b.add_theme_color_override("font_disabled_color",GOLD if active else IVORY)
+  var description=txt(VARIANTS[key],x+330,top,725,78,22,GOLD if active else IVORY)
+  description.horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+  description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+  j+=1
+ txt("Un changement annule les accords des joueurs." if host else "Seul l’hôte peut changer la variante.",x+15,y+550,1060,46,22,DIM)
+
 func format_panel():
  var x=logical.x/2-545
  var y=logical.y/2-306
@@ -2077,6 +2152,7 @@ func format_panel():
  for j in labels.size():
   var b=btn(labels[j],x+18+352*(j%3),y+250+int(j/3)*85,340,76,callbacks[j],false,22)
   b.disabled=not host or (freeze and j in [3,4]) or (j==5 and o.mode in ["Heads-up","Sit & Go"]) or (j==0 and o.mode=="Heads-up")
+ enamel(btn("Variante   ·   "+o.get("variant","No Limit")+"      ›",x+370,y+420,692,76,toggle_drawer.bind("variants"),true,25),"azure")
  txt("Recave ou add-on = un capital de départ. Crédit à la prochaine main.",x+10,y+510,1070,43,21,DIM)
  txt("100 points par élimination" if o.mode=="Bounty" else "Modifier les règles annule les accords.",x+10,y+551,1070,42,21,GOLD)
 
@@ -2250,7 +2326,7 @@ func tournament_panel(g):
   var item=history[show_index]
   btn("‹",x+21,y+93,103,71,history_step.bind(1),false,35)
   btn("›",x+790,y+93,103,71,history_step.bind(-1),false,35)
-  txt("Main %d"%item.hand,x+128,y+78,656,39,23,GOLD)
+  txt("Main %d   ·   %s"%[item.hand,item.get("rule","No Limit")],x+128,y+78,656,39,23,GOLD)
   var timeline=create_tween().bind_node(ui.get_child(0))
   var caption=txt("",x+125,y+192,660,30,18,MINT)
   var cards=[]

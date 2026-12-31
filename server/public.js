@@ -1,7 +1,7 @@
 // Explicit projection. Never include a game, session or player object by reference.
 function publicTable(g){
  return {
-  hand:g.hand,board:[...g.board],bb:g.bb,pot:g.ps.reduce((n,p)=>n+p.total,0),
+  hand:g.hand,rule:g.rule,board:[...g.board],bb:g.bb,pot:g.ps.reduce((n,p)=>n+p.total,0),
   lines:g.log.slice(-4),turn:g.turn,phase:g.phase,paused:!!g.paused,
   players:g.ps.map(({name,stack,bet,status,fold})=>({name,stack,bet,status,fold}))
  }

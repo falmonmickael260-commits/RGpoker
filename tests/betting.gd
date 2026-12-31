@@ -36,6 +36,11 @@ func run():
  guest.send_text(JSON.stringify({"a":"join","code":app.code,"name":"InviteMises","skin":3}))
  if not await wait_for(func():return app.state.users.size()==2 and not room_state.is_empty()):
   printerr("guest join timeout");quit(3);return
+ var variant=OS.get_environment("BET_VARIANT")
+ if variant:
+  app.change_rule("variant",variant)
+  if not await wait_for(func():return app.state.rules.variant==variant and room_state.rules.variant==variant):
+   printerr("variant not applied");quit(20);return
  app.send({"a":"ready"});guest.send_text(JSON.stringify({"a":"ready"}))
  if not await wait_for(func():return app.state.users.all(func(u):return u.ready)):
   printerr("ready timeout");quit(4);return
@@ -44,12 +49,32 @@ func run():
   printerr("start timeout");quit(5);return
  if app.state.g.turn==1:
   var g=room_state.g
-  guest.send_text(JSON.stringify({"a":"call" if g.legal.call else "check","id":g.id,"seq":g.seq}))
+  if g.legal.get("shoveOnly",false):
+   guest.send_text(JSON.stringify({"a":"raise","n":g.legal.max,"id":g.id,"seq":g.seq}))
+  else:
+   guest.send_text(JSON.stringify({"a":"call" if g.legal.call else "check","id":g.id,"seq":g.seq}))
  if not await wait_for(func():return app.state.g.turn==0 and app.state.g.legal!=null and app.bet_controls.size()>2):
   printerr("host turn timeout");quit(6);return
  if app.compact!=(OS.get_environment("BET_TEST_COMPACT")=="1"):
   printerr("wrong test layout");quit(13);return
  var before=app.state.g.duplicate(true)
+ if variant=="Tapis ou Fold":
+  var shove:Button
+  for c in app.bet_controls:
+   if c is HSlider or c is Button and c.text.begins_with("Suivre"):
+    printerr("invalid action exposed");quit(21);return
+   if c is Button and c.text.begins_with("Tapis"):shove=c
+  if not shove:printerr("missing all-in");quit(22);return
+  shove.pressed.emit()
+  if not await wait_for(func():return app.state.g.seq>before.seq and app.state.g.ps[0].stack==0):
+   printerr("all-in missing");quit(23);return
+  print("Tapis ou Fold OK")
+  guest.close();app.ws.close();app.queue_free();await process_frame;quit(0);return
+ if variant=="Pot Limit":
+  if before.legal.max!=60 or app.bet_controls.any(func(c):return c is Button and c.text=="Tapis"):
+   printerr("invalid pot limit controls");quit(24);return
+ if variant=="Bomb Pot" and (before.board.size()!=3 or before.legal.call!=0):
+  printerr("incorrect ante");quit(25);return
  var min_raise=int(before.legal.min)
  var confirm:Button
  for control in app.bet_controls:

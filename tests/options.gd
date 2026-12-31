@@ -37,6 +37,12 @@ func run():
   await click_button(mode)
   await wait_for(func():return app.state.rules.mode==mode)
   print(mode," ",app.state.buy," ",app.state.rules.levelMs)
+ await click_button("Variante")
+ for variant in ["Pot Limit","Tapis ou Fold","Bomb Pot","Mix","No Limit"]:
+  await click_button(variant)
+  await wait_for(func():return app.state.rules.variant==variant)
+  print("Variante ",variant)
+ await click_button("Retour")
  await click_button("Retard")
  await wait_for(func():return app.state.rules.late==5)
  await click_button("Recaves")

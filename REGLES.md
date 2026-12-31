@@ -1,6 +1,6 @@
 # RGpoker · Règles à la table
 
-Le tournoi se joue en **Texas Hold’em No Limit**, avec des jetons fictifs. L’hôte choisit le format dans **Gérer → Format** avant le départ. La couleur du tapis et le nombre de couleurs du jeu de cartes n’ont aucune influence sur les mises ou la valeur des mains.
+Le tournoi se joue en **Texas Hold’em**, par défaut en **No Limit**, avec des jetons fictifs. L’hôte choisit le format dans **Gérer → Format** avant le départ. La couleur du tapis et le nombre de couleurs du jeu de cartes n’ont aucune influence sur les mises ou la valeur des mains.
 
 ## Tournoi Classique
 
@@ -14,7 +14,17 @@ Le tournoi se joue en **Texas Hold’em No Limit**, avec des jetons fictifs. L�
 | Réserve de temps | 30 secondes par joueur, activation manuelle |
 | Recaves, add-on et inscriptions tardives | Désactivés par défaut |
 
-## Déroulement d’une main
+## Variantes de jeu
+
+Dans le salon, ouvre **Gérer → Format → Variante** avant le départ. La variante s’applique à toutes les tables et peut se combiner avec chacun des huit formats de tournoi. Changer de variante remet les joueurs en attente de confirmation. Les invités peuvent consulter le choix de l’hôte en touchant le résumé du tournoi.
+
+- **No Limit** permet de miser jusqu’à son tapis.
+- **Pot Limit** limite la hausse à la taille du pot après le suivi. Avec 10/20 et trois joueurs, le premier à parler peut relancer à 70 au total. Il suit les 20 et peut ajouter les 50 alors au pot. Le curseur et le bouton Pot respectent le plafond.
+- **Tapis ou Fold** oblige à engager son tapis ou à se coucher dès qu’une relance est possible. Si la relance est fermée, on peut suivre le montant demandé, limité au tapis restant. Un joueur qui couvre le dernier adversaire à tapis ne paie que le montant nécessaire. Aucune mise à tapis automatique à l’expiration du délai.
+- **Bomb Pot** remplace les deux blindes par une contribution de chaque joueur encore en jeu égale à une grosse blinde ou à son tapis restant s’il est plus petit. Chacun reçoit deux cartes. Le flop est distribué immédiatement, le premier joueur pouvant agir à gauche du bouton commence. Les mises suivantes sont en No Limit. Exemple à dix joueurs avec des tapis suffisants et une grosse blinde à 20, le pot atteint 200 au flop.
+- **Mix** alterne No Limit, Pot Limit et Bomb Pot, une main de chaque, dans cet ordre. Toutes les tables suivent le même cycle. Après la troisième main, on revient au No Limit. Le bandeau précise la règle de la main en cours.
+
+## Déroulement d’une main classique
 
 Chaque joueur reçoit deux cartes privées. Il y a un tour de mises avant le flop, puis un après chacune des trois étapes du tableau. Le flop révèle trois cartes, le turn une quatrième et la river la dernière.
 

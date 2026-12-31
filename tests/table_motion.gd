@@ -75,6 +75,13 @@ func run():
  check(m.flights.is_empty(),"Clear transient events")
  m.observe(g,prev,3,false,false,0)
  check(m.flights.is_empty() and m.pockets.is_empty() and m.board.is_empty(),"Low graphics uses instant updates")
+ var bomb={"rule":"Bomb Pot","d":0,"phase":"play","ps":[player(0,20000),player(1,20000)],"board":["Ah","Ks","7c"],"result":[]}
+ for p in bomb.ps:p.total=20
+ m.observe(bomb,[],0,true,false,2)
+ check(m.pockets.size()==2 and m.board.size()==3,"Bomb Pot must deal pockets and flop")
+ check(m.flights.size()==2 and m.flights.all(func(f):return f.kind=="sweep" and f.amount==20),"Collect both antes")
+ m.observe(bomb,[],0,true,true,2)
+ check(m.flights.is_empty() and m.board.is_empty(),"Reconnection cannot pay the ante twice")
  for amount in [0,1,5,10,20,30,250,675,10950,20000,200000,1234567]:
   var sum=0
   for group in Chips.groups(amount):sum+=group[1]*Chips.VALUES[group[0]]

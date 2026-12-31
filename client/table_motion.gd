@@ -54,10 +54,16 @@ func observe(g,prev,old_board,fresh,restoring,quality):
  if restoring or not quality:return
  if fresh:
   # Entering a running game must not repeat a deal or a payout.
-  if g.phase=="play" and not g.board and g.ps.all(func(p):return p.get("last")==null):
+  var bomb=g.get("rule")=="Bomb Pot" and g.board.size()==3
+  if g.phase=="play" and (not g.board or bomb) and g.ps.all(func(p):return p.get("last")==null):
    deal(g)
    for p in g.ps:
     if p.bet:flight("push",int(p.i),p.bet,now,PUSH)
+    if bomb and p.total:flight("sweep",int(p.i),p.total,now,SWEEP)
+   if bomb:
+    for j in 3:
+     board[j]=now+.65+j*.107
+     cues.append([board[j],0,1.03,-7])
   return
  if prev.size()!=g.ps.size():return
  var paid = not g.result.is_empty() and prev.any(func(p):return p.total>0)

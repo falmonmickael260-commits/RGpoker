@@ -1,4 +1,4 @@
-const {MAX_SEATS}=require('./options')
+const {MAX_SEATS,handRule}=require('./options')
 const {randomInt}=require('node:crypto')
 const {odds}=require('./equity')
 const ranks='23456789TJQKA', names=['Carte haute','Paire','Double paire','Brelan','Quinte','Couleur','Full','Carré','Quinte flush','Quinte flush royale']
@@ -33,9 +33,9 @@ function best(cs){
 function player(u,i,buy,bank){
  return {i,name:u.name,skin:u.skin,stack:buy,bank,played:0,won:0,big:0,high:0,comb:'—',place:0}
 }
-function game(users,now=Date.now(),{buy=20000,first=0,turnMs=30000,bankMs=30000,levelMs=240000,mode='Classique'}={}){
+function game(users,now=Date.now(),{buy=20000,first=0,turnMs=30000,bankMs=30000,levelMs=240000,mode='Classique',variant='No Limit'}={}){
  const ps=users.map((u,i)=>player(u,i,buy,bankMs))
- const g={ps,buy,first,turnMs,levelMs,mode,history:[],start:now,hand:0,d:randomInt(ps.length),log:[],seq:0}
+ const g={ps,buy,first,turnMs,levelMs,mode,variant,history:[],start:now,hand:0,d:randomInt(ps.length),log:[],seq:0}
  deal(g,now)
  return g
 }
@@ -58,6 +58,7 @@ function deal(g,now){
  delete g.rabbit;delete g.shown
  g.actions=[];g.raises=0
  g.deck=deck();g.board=[];g.result=[];g.hand++;g.phase='play';g.seq++
+ g.rule=handRule(g.variant,g.hand)
  for(const p of ps){
   Object.assign(p,{entered:false,raised:false,opportunity:false,initial:p.stack,fold:!p.stack,total:0,bet:0,last:null,status:'',cards:[]})
   if(p.stack)p.played++
@@ -73,11 +74,26 @@ function deal(g,now){
  for(let k=0;k<2;k++)for(let j=1;j<=ps.length;j++){
   const p=ps[(g.d+j)%ps.length];if(p.stack)p.cards.push(g.deck.pop())
  }
+ g.log.push('Main '+g.hand+' • '+g.rule+(g.rule==='Bomb Pot'?' • ante '+g.bb:' • '+g.bb/2+' / '+g.bb))
+ if(g.rule==='Bomb Pot'){
+  // Keep the blind positions for the next rotation. Antes are dead money.
+  for(const p of ps)if(!p.fold){
+   pay(p,g.bb)
+   g.actions.push({i:p.i,street:0,a:'Ante',amount:p.bet})
+   p.bet=0
+  }
+  g.price=0;g.step=g.bb
+  revealStreet(g)
+  return advance(g,g.d,now)
+ }
  pay(ps[g.sbSeat],g.bb/2);pay(ps[g.bbSeat],g.bb)
  for(const i of [g.sbSeat,g.bbSeat])g.actions.push({i,street:0,a:i===g.sbSeat?'SB':'BB',amount:ps[i].bet})
  g.price=g.step=g.bb
- g.log.push('Main '+g.hand+' • '+g.bb/2+' / '+g.bb)
  advance(g,g.bbSeat,now)
+}
+function revealStreet(g){
+ g.deck.pop()
+ g.board.push(...g.deck.splice(0,g.board.length?1:3))
 }
 function advance(g,i,now){
  const {ps}=g
@@ -94,17 +110,19 @@ function advance(g,i,now){
    if(g.board.length)Object.assign(g,odds(left,g.board))
    return
   }
-  g.deck.pop()
-  g.board.push(...g.deck.splice(0,g.board.length?1:3))
+  revealStreet(g)
   for(const p of ps){p.bet=0;p.last=null;if(active(p))p.status=''}
   g.price=0;g.step=g.bb;i=g.d
  }
 }
 function legal(g){
- const p=g.ps[g.turn],max=p.stack+p.bet
- const min=g.price+g.step
+ const p=g.ps[g.turn],stackTotal=p.stack+p.bet
+ const call=Math.min(p.stack,g.price-p.bet)
+ // Raising to pot means matching first, then raising by the whole pot after that call.
+ const max=g.rule==='Pot Limit'?Math.min(stackTotal,g.price+call+g.ps.reduce((n,q)=>n+q.total,0)):stackTotal
  const raise=max>g.price&&(p.last===null||g.price-p.last>=g.step)&&g.ps.some(q=>q!==p&&active(q)&&q.stack+q.bet>g.price)
- return {call:Math.min(p.stack,g.price-p.bet),raise,min:Math.min(min,max),max}
+ const shoveOnly=g.rule==='Tapis ou Fold'&&raise
+ return {call,raise,min:shoveOnly?max:Math.min(g.price+g.step,max),max,shoveOnly}
 }
 function act(g,i,seq,a,n,now=Date.now(),timeout=false){
  if(g.paused||g.phase!=='play'||g.turn!==i||g.seq!==seq||!timeout&&now>=g.until)return false
@@ -118,7 +136,7 @@ function act(g,i,seq,a,n,now=Date.now(),timeout=false){
   return true
  }
  if(a==='fold'){p.fold=true;p.status='Fold'}
- else if(a===(l.call?'call':'check')){p.status=l.call?'Call':'Check';pay(p,l.call)}
+ else if(a===(l.call?'call':'check')&&(!l.shoveOnly||!l.call)){p.status=l.call?'Call':'Check';pay(p,l.call)}
  else if(a==='raise'&&l.raise&&Number.isSafeInteger(n)&&n>=l.min&&n<=l.max){
   p.status=g.price?'Raise':'Bet'
   pay(p,n-p.bet);g.step=Math.max(g.step,n-g.price);g.price=n
@@ -191,7 +209,7 @@ function settle(g,now){
   })
  }
  for(const p of allIn)if(winners.has(p.i))p.allInWins=(p.allInWins||0)+1
- g.history=[{hand:g.hand,names:ps.map(p=>p.name),actions:g.actions||[],awards,
+ g.history=[{hand:g.hand,rule:g.rule,names:ps.map(p=>p.name),actions:g.actions||[],awards,
   revealed:ps.map(p=>show&&!p.fold?p.cards:[]),board:[...board],results:g.result.map(({i,amount,name})=>({i,amount,name}))},...(g.history||[])].slice(0,12)
  for(const i of winners){
   const p=ps[i];p.won++
@@ -247,8 +265,7 @@ function tick(g,now){
  if(clearLegacyBreak(g,now))return true
  if(g.paused||now<g.until)return false
  if(g.phase==='runout'){
-  g.deck.pop()
-  g.board.push(...g.deck.splice(0,g.board.length?1:3))
+  revealStreet(g)
   for(const p of g.ps)p.bet=0
   g.seq++
   advance(g,g.d,now)

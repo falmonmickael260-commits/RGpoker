@@ -95,7 +95,7 @@ function regroup(t,now){
  const n=Math.ceil(remaining/tableSeats(t.cap))
  while(t.tables.length<n){
   const base=t.tables[0]
-  t.tables.push({ps:[],buy:base.buy,turnMs:base.turnMs,first:base.first,mode:base.mode,levelMs:base.levelMs,start:t.start,hand:base.hand,seq:0,d:0,bbSeat:0})
+  t.tables.push({ps:[],buy:base.buy,turnMs:base.turnMs,first:base.first,mode:base.mode,variant:base.variant,levelMs:base.levelMs,start:t.start,hand:base.hand,seq:0,d:0,bbSeat:0})
  }
  const groups=t.tables.map(g=>g.ps.filter(p=>p.stack))
  const spare=groups.splice(n).flat().concat(newcomers)
